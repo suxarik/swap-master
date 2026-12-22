@@ -1,4 +1,4 @@
-// swap-master: see which processes hold your macOS swap, and free it.
+// swap-master: see which processes hold your swap, and free it (macOS and Linux).
 package main
 
 import (
@@ -57,7 +57,7 @@ func printReport(s Snapshot, n int, mode viewMode) {
 		pr := assess(y)
 		fmt.Printf("Pressure: %s (%s)\n", pr.Label, strings.Join(pr.Reasons, "; "))
 		fmt.Printf("CPU %.0f%% busy, load %.1f/%d\n", y.CPUBusy(), y.Load1, y.Cores)
-		fmt.Printf("RAM %s of %s used = app %s + wired %s + compressed %s | cache %s (reclaimable) | free %s | %d%% available\n",
+		fmt.Printf("RAM %s of %s used = app %s + "+labelWired+" %s + "+labelCompressed+" %s | cache %s (reclaimable) | free %s | %d%% available\n",
 			human(y.MemUsed), human(y.MemTotal), human(y.App), human(y.Wired), human(y.Compressor), human(y.Cached), human(y.Unused), y.FreePct)
 		fmt.Printf("Swap in %s, out %s | disk %.0f IOPS (r %.0f / w %.0f)\n",
 			rate(y.SwapInBps), rate(y.SwapOutBps), y.ReadIOPS+y.WriteIOPS, y.ReadIOPS, y.WriteIOPS)
