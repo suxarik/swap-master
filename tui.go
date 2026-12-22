@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -39,6 +40,10 @@ type scanMsg struct {
 	snap Snapshot
 	err  error
 }
+
+// liveInterval is the pause between live samples; each sample itself takes about a second.
+var liveInterval = 2 * time.Second
+
 type sysMsg struct{ sys Sys }
 type sysTick struct{}
 
@@ -102,6 +107,7 @@ func newModel() model {
 func rescan() tea.Cmd {
 	return func() tea.Msg {
 		s, err := scan()
+		debug.FreeOSMemory() // a scan allocates a lot of short-lived data; give it back
 		return scanMsg{s, err}
 	}
 }
@@ -170,7 +176,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.hist = m.hist[len(m.hist)-histMax:]
 			}
 		}
-		return m, tea.Tick(2*time.Second, func(time.Time) tea.Msg { return sysTick{} })
+		return m, tea.Tick(liveInterval, func(time.Time) tea.Msg { return sysTick{} })
 	case sysTick:
 		return m, sampleCmd()
 	case tea.MouseMsg:
