@@ -12,9 +12,10 @@ const (
 	modeFlat viewMode = iota
 	modeTree
 	modeApp
+	modeFlame
 )
 
-func (v viewMode) String() string { return [...]string{"flat", "tree", "by app"}[v] }
+func (v viewMode) String() string { return [...]string{"flat", "tree", "by app", "flame"}[v] }
 
 // Row is one displayed line: a process, or an application group header.
 type Row struct {

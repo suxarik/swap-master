@@ -73,6 +73,14 @@ func (m model) hintBar() string {
 		hs = []hint{{key: "type", desc: "filter the list"}, {key: "enter", desc: "keep filter"}, {key: "esc", desc: "clear"}}
 	case m.detail:
 		hs = []hint{{key: "esc", desc: "back"}, {key: "x", desc: "terminate (TERM)", danger: true, sep: true}, {key: "X", desc: "force kill (KILL)", danger: true}, {key: "q", desc: "back"}}
+	case m.mode == modeFlame:
+		hs = []hint{
+			{key: "↓", desc: "child"}, {key: "↑", desc: "parent"}, {key: "←→", desc: "neighbour"},
+			{key: "enter", desc: "zoom in", sep: true}, {key: "esc", desc: "zoom out"},
+			{key: "t", desc: "view"}, {key: "f", desc: "filter"}, {key: "r", desc: "refresh"},
+			{key: "x", desc: "terminate", danger: true, sep: true}, {key: "X", desc: "force kill", danger: true},
+			{key: "q", desc: "quit", sep: true},
+		}
 	default:
 		hs = []hint{
 			{key: "↑↓", desc: "move"}, {key: "←→", desc: "fold"}, {key: "[ ]", desc: "fold all"}, {key: "t", desc: "view"}, {key: "s", desc: "sort"},
