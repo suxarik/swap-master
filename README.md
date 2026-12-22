@@ -55,3 +55,10 @@ these helpers' heaps".
 `↓` select / go to child · `↑` parent · `←` `→` neighbours · `enter` zoom into the block · `esc` zoom out ·
 `f` filter. `x` / `X` act on the selected block: an application kills all its processes, a process just
 itself (categories are not killable). The same risk warnings apply.
+
+## Process details
+`enter` on a process opens its details. Under the facts there is a large bar chart of **that process's**
+swapped memory over time (axis, "-2m10s … now", min / max and a trend in MiB/min), with small footprint and
+resident sparklines. The history is bound to the PID: the view stays on the same process even when the
+list re-sorts, a reused PID starts a fresh history, and `x` / `X` act on exactly that process. While the view
+is open the process is re-measured every 2 seconds; samples from full scans are added as well.

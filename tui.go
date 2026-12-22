@@ -62,7 +62,12 @@ type confirm struct {
 type model struct {
 	snap       Snapshot
 	sys        Sys
-	hist       []Sys // recent samples for the history sparklines
+	pidHist    map[int][]PSample // per-process swap history, keyed by PID
+	pidName    map[int]string    // guards against PID reuse
+	detailPID  int               // the process the details view is bound to
+	detailGen  int               // invalidates sample ticks of a closed details view
+	detailGone bool              // the inspected process has exited
+	hist       []Sys             // recent samples for the history sparklines
 	cursor     int
 	offset     int
 	sel        map[int]bool
@@ -87,7 +92,7 @@ type model struct {
 }
 
 func newModel() model {
-	return model{sel: map[int]bool{}, closed: map[string]bool{}, open: map[string]bool{}, mode: modeTree, loading: true, w: 100, h: 30}
+	return model{pidHist: map[int][]PSample{}, pidName: map[int]string{}, sel: map[int]bool{}, closed: map[string]bool{}, open: map[string]bool{}, mode: modeTree, loading: true, w: 100, h: 30}
 }
 
 func rescan() tea.Cmd {
@@ -114,6 +119,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status, m.statusBad = msg.err.Error(), true
 		} else {
 			m.snap = msg.snap
+			for _, p := range m.snap.Procs {
+				m.recordPID(p.PID, p.Name, PSample{At: m.snap.At, Swapped: p.Swapped, Footprint: p.Footprint, RSS: p.RSS})
+			}
 			// drop selections of processes that are gone
 			alive := map[int]bool{}
 			for _, p := range m.snap.Procs {
@@ -135,6 +143,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Tick(1500*time.Millisecond, func(time.Time) tea.Msg { return rescanTick{} })
 	case rescanTick:
 		return m, rescan()
+	case pidSampleMsg:
+		if msg.gen != m.detailGen {
+			return m, nil
+		}
+		if !msg.ok {
+			m.detailGone = true
+			return m, nil
+		}
+		m.recordPID(msg.pid, msg.name, msg.s)
+		return m, tickDetail(msg.pid, msg.gen)
+	case detailTick:
+		if m.detail && msg.gen == m.detailGen && !m.detailGone {
+			return m, samplePID(msg.pid, m.pidName[msg.pid], msg.gen)
+		}
+		return m, nil
 	case sysMsg:
 		m.sys = msg.sys
 		if msg.sys.OK {
@@ -183,6 +206,12 @@ func (m model) visible() int {
 }
 
 func (m model) targets() []Proc {
+	if m.detail {
+		if p, ok := m.boundProc(); ok {
+			return []Proc{p}
+		}
+		return nil
+	}
 	if m.mode == modeFlame {
 		return (&m).flameTargets()
 	}
@@ -314,6 +343,8 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	var cmd tea.Cmd
+
 	switch s {
 	case "ctrl+c", "q":
 		if m.detail {
@@ -409,8 +440,12 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.setOpen(r, !r.Open)
 			default:
 				m.detail = !m.detail
+				m.detailGen++
+				m.detailGone = false
 				if m.detail {
+					m.detailPID = r.Proc.PID
 					m.cmdline = fullCommand(r.Proc.PID)
+					cmd = samplePID(r.Proc.PID, r.Proc.Name, m.detailGen)
 				}
 			}
 		}
@@ -430,7 +465,7 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.conf = c
 	}
 	m.clamp()
-	return m, nil
+	return m, cmd
 }
 
 func runConfirmed(c *confirm) tea.Cmd {
@@ -682,15 +717,34 @@ func (m model) confirmView() string {
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).Padding(0, 1).Width(w).Render(strings.Join(lines, "\n"))
 }
 
+// boundProc finds the process the details view is bound to by PID, so it stays
+// the same process when the list re-sorts, and uses its newest live sample.
+func (m model) boundProc() (Proc, bool) {
+	var p Proc
+	found := false
+	for _, q := range m.snap.Procs {
+		if q.PID == m.detailPID {
+			p, found = q, true
+			break
+		}
+	}
+	if !found {
+		if q, ok := m.snap.All[m.detailPID]; ok {
+			p, found = q, true
+		}
+	}
+	if h := m.pidHist[m.detailPID]; found && len(h) > 0 {
+		last := h[len(h)-1]
+		p.Swapped, p.Footprint, p.RSS = last.Swapped, last.Footprint, last.RSS
+	}
+	return p, found
+}
+
 func (m model) detailView() string {
-	rows := m.rows()
-	if m.cursor >= len(rows) {
-		return ""
+	p, ok := m.boundProc()
+	if !ok {
+		return sBad.Render("this process no longer exists") + "\n"
 	}
-	if rows[m.cursor].Proc == nil {
-		return ""
-	}
-	p := *rows[m.cursor].Proc
 	var b strings.Builder
 	kv := func(k, v string) { b.WriteString(sHead.Render(fmt.Sprintf("%-11s", k)) + v + "\n") }
 	b.WriteString(sTitle.Render(fmt.Sprintf("%s  (pid %d)", p.Name, p.PID)) + "\n\n")
@@ -707,9 +761,13 @@ func (m model) detailView() string {
 		}
 		b.WriteString("\n" + st.Render("⚠ "+tag+": "+r.Reason) + "\n")
 	}
+	b.WriteString("\n" + m.processChart(p))
+	if m.detailGone {
+		b.WriteString(sBad.Render("this process has exited") + "\n")
+	}
 	b.WriteString("\n" + sHead.Render("where the swapped memory comes from") + "\n")
 	for i, c := range p.Cats {
-		if i >= 8 {
+		if i >= 5 {
 			break
 		}
 		b.WriteString(fmt.Sprintf("  %10s  %s\n", human(c.Swapped), c.Name))
