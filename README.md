@@ -20,7 +20,9 @@ newest on the right) and two lines of detail, and its border turns orange or red
 PRESSURE is a LOW / MEDIUM / HIGH verdict that weighs the kernel's own pressure level, active swap
 traffic, how full swap is, free memory, compressor size and load. Used swap alone is not pressure.
 
-**Click a tile** (or press `1`-`5`) to open it full screen: a large chart of its history plus the full
+**Keyboard:** `tab` puts focus on the tile row (a double cyan border marks the focused tile), `←` `→` or
+`tab` choose a tile, `enter` (or `↓`) opens it, `esc` goes back to the list. **Click a tile**, or press `1`-`5`
+from anywhere, to open it directly full screen: a large chart of its history plus the full
 legend. PRESSURE shows every signal behind the verdict with its warn / critical thresholds and status; CPU
 splits user / system / idle; RAM is a stacked chart of app / wired / compressed / cache / free with what each
 means; SWAP adds a traffic chart, swap file location and the biggest holders; DISK splits reads and writes.
@@ -32,7 +34,8 @@ The RAM tile is a stacked bar like Activity Monitor's: app + wired + compressed 
 needs the space. A "full" Mac with a big cache segment is healthy; `top`'s "used" counts the cache, which
 is why it always looks full. The percentage next to it is the kernel's own "available" figure.
 
-The footer is a single row of key chips. On a narrow terminal it first tightens the chips, then drops the
+The footer is a single row of key chips that always fills the terminal width: it picks the roomiest style
+that shows every hint and stretches the gaps to use the spare columns. Only when even tight chips overflow does it drop the
 least important hints (the core five, ↑↓ enter x ? q, are kept), and `?` opens a full help screen with every key.
 
 Keys: ↑↓ move · ←→ collapse/expand (← on a leaf jumps to its parent) · `[` `]` collapse/expand all ·

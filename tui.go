@@ -67,6 +67,8 @@ type model struct {
 	detailPID  int               // the process the details view is bound to
 	help       bool
 	tile       int   // open tile screen, or -1
+	focus      bool  // keyboard focus is on the tile row
+	focusTile  int   // which tile has it
 	detailGen  int   // invalidates sample ticks of a closed details view
 	detailGone bool  // the inspected process has exited
 	hist       []Sys // recent samples for the history sparklines
@@ -175,6 +177,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft:
 			if i := tileAt(msg.X, msg.Y, m.w); i >= 0 {
+				m.focusTile = i
 				if m.tile == i {
 					m.tile = -1 // clicking the open tile closes it
 				} else {
@@ -295,7 +298,8 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.tile >= 0 { // a tile screen is open
 		switch s {
 		case "esc", "q", "enter":
-			m.tile = -1
+			m.tile = -1 // back to the tile row, which keeps keyboard focus
+			m.focus = true
 		case "left", "h", "shift+tab":
 			m.tile = (m.tile + tileCount - 1) % tileCount
 		case "right", "l", "tab":
@@ -303,6 +307,34 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "1", "2", "3", "4", "5":
 			m.tile = int(s[0] - '1')
 		case "ctrl+c":
+			return m, tea.Quit
+		}
+		if m.tile >= 0 {
+			m.focusTile = m.tile
+		}
+		return m, nil
+	}
+
+	if m.focus { // keyboard focus is on the tile row
+		switch s {
+		case "left", "h", "shift+tab":
+			m.focusTile = (m.focusTile + tileCount - 1) % tileCount
+		case "right", "l", "tab":
+			m.focusTile = (m.focusTile + 1) % tileCount
+		case "home", "g":
+			m.focusTile = 0
+		case "end", "G":
+			m.focusTile = tileCount - 1
+		case "enter", "down", "j", " ":
+			m.tile = m.focusTile
+		case "1", "2", "3", "4", "5":
+			m.tile = int(s[0] - '1')
+			m.focusTile = m.tile
+		case "esc", "up", "k":
+			m.focus = false
+		case "?":
+			m.help = true
+		case "q", "ctrl+c":
 			return m, tea.Quit
 		}
 		return m, nil
@@ -391,8 +423,11 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch s {
 	case "?":
 		m.help = true
+	case "tab", "shift+tab":
+		m.focus = true // move keyboard focus onto the tiles
 	case "1", "2", "3", "4", "5":
 		m.tile = int(s[0] - '1')
+		m.focusTile = m.tile
 	case "ctrl+c", "q":
 		if m.detail {
 			m.detail = false

@@ -32,7 +32,7 @@ func frac2level(f, warn, bad float64) int {
 
 // tile draws one bordered card: title on the left, a big value on the right,
 // then up to four content lines. Every tile has the same height so they line up.
-func tile(selected bool, outer int, title, value string, valueColor lipgloss.Color, border lipgloss.Color, lines ...string) string {
+func tile(state int, outer int, title, value string, valueColor lipgloss.Color, border lipgloss.Color, lines ...string) string {
 	inner := outer - 4 // border (2) + padding (2)
 	if inner < 8 {
 		inner = 8
@@ -51,9 +51,13 @@ func tile(selected bool, outer int, title, value string, valueColor lipgloss.Col
 		body = append(body, l)
 	}
 	bd := lipgloss.RoundedBorder()
-	if selected {
-		bd = lipgloss.ThickBorder() // the open tile screen is marked with a heavy border
+	switch state {
+	case 2: // its full screen is open: heavy white border
+		bd = lipgloss.ThickBorder()
 		border = lipgloss.Color("15")
+	case 1: // keyboard focus: double cyan border
+		bd = lipgloss.DoubleBorder()
+		border = lipgloss.Color("51")
 	}
 	return lipgloss.NewStyle().Border(bd).BorderForeground(border).Padding(0, 1).
 		Width(outer - 2).Render(strings.Join(body, "\n"))
@@ -138,7 +142,7 @@ func (m model) tilesView() string {
 	if !y.OK {
 		var ts []string
 		for _, n := range []string{"PRESSURE", "CPU", "RAM", "SWAP", "DISK"} {
-			ts = append(ts, tile(false, outer, n, "…", "244", "240", sDim.Render("measuring…")))
+			ts = append(ts, tile(0, outer, n, "…", "244", "240", sDim.Render("measuring…")))
 		}
 		return joinTiles(ts, perRow)
 	}
@@ -165,12 +169,12 @@ func (m model) tilesView() string {
 			meter += " "
 		}
 	}
-	pt := tile(m.tile == 0, outer, "PRESSURE", pr.Label, sevColor(pr.Level), sevColor(pr.Level),
+	pt := tile(m.tileState(0), outer, "PRESSURE", pr.Label, sevColor(pr.Level), sevColor(pr.Level),
 		meter, spark(pLevels, iw, 2, string(sevColor(pr.Level))), sDim.Render(reason(0)), sDim.Render(reason(1)))
 
 	// cpu
 	cpuL := frac2level(y.CPUBusy()/100, 0.7, 0.9)
-	ct := tile(m.tile == 1, outer, "CPU", fmt.Sprintf("%.0f%%", y.CPUBusy()), sevColor(cpuL), sevColor(cpuL),
+	ct := tile(m.tileState(1), outer, "CPU", fmt.Sprintf("%.0f%%", y.CPUBusy()), sevColor(cpuL), sevColor(cpuL),
 		bar(y.CPUBusy()/100, iw), spark(series(hist, func(x Sys) float64 { return x.CPUBusy() }), iw, 100, "114"),
 		fmt.Sprintf("load %.1f / %d cores", y.Load1, y.Cores),
 		sDim.Render(fmt.Sprintf("user %.0f%%  sys %.0f%%", y.CPUUser, y.CPUSys)))
@@ -191,7 +195,7 @@ func (m model) tilesView() string {
 		}
 		return float64(x.MemUsed) / float64(x.MemTotal) * 100
 	}
-	rt := tile(m.tile == 2, outer, "RAM", fmt.Sprintf("%s/%s", gib(y.MemUsed), gib(y.MemTotal)), sevColor(ramL), sevColor(ramL),
+	rt := tile(m.tileState(2), outer, "RAM", fmt.Sprintf("%s/%s", gib(y.MemUsed), gib(y.MemTotal)), sevColor(ramL), sevColor(ramL),
 		stackedBar(y, iw), spark(series(hist, usedPct), iw, 100, "75"),
 		col("75", "app "+gib(y.App))+" "+col("203", "wired "+gib(y.Wired)),
 		col("177", "comp "+gib(y.Compressor))+" "+col("108", "cache "+gib(y.Cached))+sDim.Render(fmt.Sprintf(" %d%%", y.FreePct)))
@@ -202,7 +206,7 @@ func (m model) tilesView() string {
 		swFrac = float64(s.Swap.Used) / float64(s.Swap.Total)
 	}
 	swL := frac2level(swFrac, 0.8, 0.95)
-	st := tile(m.tile == 3, outer, "SWAP", fmt.Sprintf("%.0f%%", swFrac*100), sevColor(swL), sevColor(swL),
+	st := tile(m.tileState(3), outer, "SWAP", fmt.Sprintf("%.0f%%", swFrac*100), sevColor(swL), sevColor(swL),
 		bar(swFrac, iw), spark(series(hist, func(x Sys) float64 { return x.SwapOutBps }), iw, peak(series(hist, func(x Sys) float64 { return x.SwapOutBps }), 1<<20), "203"),
 		fmt.Sprintf("%s of %s used", gib(s.Swap.Used), gib(s.Swap.Total)),
 		sDim.Render(trunc(fmt.Sprintf("in %s  out %s", rate(y.SwapInBps), rate(y.SwapOutBps)), iw)))
@@ -216,7 +220,7 @@ func (m model) tilesView() string {
 	}
 	n := int(rShare*float64(iw) + 0.5)
 	rwBar := col("75", strings.Repeat("█", n)) + col("214", strings.Repeat("█", iw-n))
-	dt := tile(m.tile == 4, outer, "DISK", kfmt(io)+" IOPS", "75", "240",
+	dt := tile(m.tileState(4), outer, "DISK", kfmt(io)+" IOPS", "75", "240",
 		rwBar, spark(ioSeries, iw, peak(ioSeries, 100), "75"),
 		col("75", "read "+kfmt(y.ReadIOPS))+" "+col("214", "write "+kfmt(y.WriteIOPS)),
 		sDim.Render(trunc(fmt.Sprintf("%d swap files, %s", len(s.Files), gib(filesSize(s))), iw)))
@@ -242,4 +246,15 @@ func joinTiles(ts []string, perRow int) string {
 		rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, ts[i:end]...))
 	}
 	return strings.Join(rows, "\n")
+}
+
+// tileState is 2 for the tile whose screen is open, 1 for the keyboard-focused tile, else 0.
+func (m model) tileState(i int) int {
+	switch {
+	case m.tile == i:
+		return 2
+	case m.focus && m.tile < 0 && m.focusTile == i:
+		return 1
+	}
+	return 0
 }
