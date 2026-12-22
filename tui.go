@@ -66,6 +66,7 @@ type model struct {
 	pidName    map[int]string    // guards against PID reuse
 	detailPID  int               // the process the details view is bound to
 	help       bool
+	tile       int   // open tile screen, or -1
 	detailGen  int   // invalidates sample ticks of a closed details view
 	detailGone bool  // the inspected process has exited
 	hist       []Sys // recent samples for the history sparklines
@@ -93,7 +94,7 @@ type model struct {
 }
 
 func newModel() model {
-	return model{pidHist: map[int][]PSample{}, pidName: map[int]string{}, sel: map[int]bool{}, closed: map[string]bool{}, open: map[string]bool{}, mode: modeTree, loading: true, w: 100, h: 30}
+	return model{tile: -1, pidHist: map[int][]PSample{}, pidName: map[int]string{}, sel: map[int]bool{}, closed: map[string]bool{}, open: map[string]bool{}, mode: modeTree, loading: true, w: 100, h: 30}
 }
 
 func rescan() tea.Cmd {
@@ -170,6 +171,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Tick(2*time.Second, func(time.Time) tea.Msg { return sysTick{} })
 	case sysTick:
 		return m, sampleCmd()
+	case tea.MouseMsg:
+		switch {
+		case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft:
+			if i := tileAt(msg.X, msg.Y, m.w); i >= 0 {
+				if m.tile == i {
+					m.tile = -1 // clicking the open tile closes it
+				} else {
+					m.tile = i
+				}
+			}
+		case msg.Button == tea.MouseButtonWheelUp && m.tile < 0 && m.conf == nil:
+			m.cursor -= 3
+			m.clamp()
+		case msg.Button == tea.MouseButtonWheelDown && m.tile < 0 && m.conf == nil:
+			m.cursor += 3
+			m.clamp()
+		}
 	case tea.KeyMsg:
 		return m.key(msg)
 	}
@@ -274,6 +292,22 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if m.tile >= 0 { // a tile screen is open
+		switch s {
+		case "esc", "q", "enter":
+			m.tile = -1
+		case "left", "h", "shift+tab":
+			m.tile = (m.tile + tileCount - 1) % tileCount
+		case "right", "l", "tab":
+			m.tile = (m.tile + 1) % tileCount
+		case "1", "2", "3", "4", "5":
+			m.tile = int(s[0] - '1')
+		case "ctrl+c":
+			return m, tea.Quit
+		}
+		return m, nil
+	}
+
 	if m.conf != nil {
 		c := m.conf
 		if c.worst == riskCritical { // dangerous: must type "yes"
@@ -357,6 +391,8 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch s {
 	case "?":
 		m.help = true
+	case "1", "2", "3", "4", "5":
+		m.tile = int(s[0] - '1')
 	case "ctrl+c", "q":
 		if m.detail {
 			m.detail = false
@@ -544,6 +580,9 @@ func (m model) View() string {
 	b.WriteString(m.headerView())
 	if m.help {
 		return b.String() + "\n" + m.helpView() + "\n\n" + m.hintBar()
+	}
+	if m.tile >= 0 {
+		return b.String() + "\n" + m.tileScreen() + "\n" + m.hintBar()
 	}
 
 	if m.detail {

@@ -32,7 +32,7 @@ func frac2level(f, warn, bad float64) int {
 
 // tile draws one bordered card: title on the left, a big value on the right,
 // then up to four content lines. Every tile has the same height so they line up.
-func tile(outer int, title, value string, valueColor lipgloss.Color, border lipgloss.Color, lines ...string) string {
+func tile(selected bool, outer int, title, value string, valueColor lipgloss.Color, border lipgloss.Color, lines ...string) string {
 	inner := outer - 4 // border (2) + padding (2)
 	if inner < 8 {
 		inner = 8
@@ -50,7 +50,12 @@ func tile(outer int, title, value string, valueColor lipgloss.Color, border lipg
 		}
 		body = append(body, l)
 	}
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).Padding(0, 1).
+	bd := lipgloss.RoundedBorder()
+	if selected {
+		bd = lipgloss.ThickBorder() // the open tile screen is marked with a heavy border
+		border = lipgloss.Color("15")
+	}
+	return lipgloss.NewStyle().Border(bd).BorderForeground(border).Padding(0, 1).
 		Width(outer - 2).Render(strings.Join(body, "\n"))
 }
 
@@ -95,27 +100,45 @@ func stackedBar(y Sys, w int) string {
 	return b.String()
 }
 
-// tilesView is the dashboard: one row of tiles (wrapping onto more rows only on narrow terminals).
-func (m model) tilesView() string {
-	y, s := m.sys, m.snap
-	per := m.w / tileMin
+const tileH = 7 // rows one tile takes: border, title line, four content lines, border
+
+// tileGeom returns how many tiles fit per row and how wide each one is.
+func tileGeom(w int) (perRow, outer int) {
+	per := w / tileMin
 	if per < 1 {
 		per = 1
 	}
-	if per > 5 {
-		per = 5
+	if per > tileCount {
+		per = tileCount
 	}
-	// tiles in a row share the width evenly; the first ones take the remainder
-	count := 5
-	rowsN := (count + per - 1) / per
-	perRow := (count + rowsN - 1) / rowsN // balance the rows: 5 -> 3+2 rather than 4+1
-	outer := m.w / perRow
+	rowsN := (tileCount + per - 1) / per
+	perRow = (tileCount + rowsN - 1) / rowsN // balance the rows: 5 -> 3+2 rather than 4+1
+	return perRow, w / perRow
+}
+
+// tileAt maps a screen position to a tile index, or -1. The title line is row 0, tiles start at row 1.
+func tileAt(x, y, w int) int {
+	if y < 1 || x < 0 || x >= w {
+		return -1
+	}
+	perRow, outer := tileGeom(w)
+	idx := (y-1)/tileH*perRow + x/outer
+	if x/outer >= perRow || idx >= tileCount {
+		return -1
+	}
+	return idx
+}
+
+// tilesView is the dashboard: one row of tiles (wrapping onto more rows only on narrow terminals).
+func (m model) tilesView() string {
+	y, s := m.sys, m.snap
+	perRow, outer := tileGeom(m.w)
 	iw := outer - 4
 
 	if !y.OK {
 		var ts []string
 		for _, n := range []string{"PRESSURE", "CPU", "RAM", "SWAP", "DISK"} {
-			ts = append(ts, tile(outer, n, "…", "244", "240", sDim.Render("measuring…")))
+			ts = append(ts, tile(false, outer, n, "…", "244", "240", sDim.Render("measuring…")))
 		}
 		return joinTiles(ts, perRow)
 	}
@@ -142,12 +165,12 @@ func (m model) tilesView() string {
 			meter += " "
 		}
 	}
-	pt := tile(outer, "PRESSURE", pr.Label, sevColor(pr.Level), sevColor(pr.Level),
+	pt := tile(m.tile == 0, outer, "PRESSURE", pr.Label, sevColor(pr.Level), sevColor(pr.Level),
 		meter, spark(pLevels, iw, 2, string(sevColor(pr.Level))), sDim.Render(reason(0)), sDim.Render(reason(1)))
 
 	// cpu
 	cpuL := frac2level(y.CPUBusy()/100, 0.7, 0.9)
-	ct := tile(outer, "CPU", fmt.Sprintf("%.0f%%", y.CPUBusy()), sevColor(cpuL), sevColor(cpuL),
+	ct := tile(m.tile == 1, outer, "CPU", fmt.Sprintf("%.0f%%", y.CPUBusy()), sevColor(cpuL), sevColor(cpuL),
 		bar(y.CPUBusy()/100, iw), spark(series(hist, func(x Sys) float64 { return x.CPUBusy() }), iw, 100, "114"),
 		fmt.Sprintf("load %.1f / %d cores", y.Load1, y.Cores),
 		sDim.Render(fmt.Sprintf("user %.0f%%  sys %.0f%%", y.CPUUser, y.CPUSys)))
@@ -168,7 +191,7 @@ func (m model) tilesView() string {
 		}
 		return float64(x.MemUsed) / float64(x.MemTotal) * 100
 	}
-	rt := tile(outer, "RAM", fmt.Sprintf("%s/%s", gib(y.MemUsed), gib(y.MemTotal)), sevColor(ramL), sevColor(ramL),
+	rt := tile(m.tile == 2, outer, "RAM", fmt.Sprintf("%s/%s", gib(y.MemUsed), gib(y.MemTotal)), sevColor(ramL), sevColor(ramL),
 		stackedBar(y, iw), spark(series(hist, usedPct), iw, 100, "75"),
 		col("75", "app "+gib(y.App))+" "+col("203", "wired "+gib(y.Wired)),
 		col("177", "comp "+gib(y.Compressor))+" "+col("108", "cache "+gib(y.Cached))+sDim.Render(fmt.Sprintf(" %d%%", y.FreePct)))
@@ -179,7 +202,7 @@ func (m model) tilesView() string {
 		swFrac = float64(s.Swap.Used) / float64(s.Swap.Total)
 	}
 	swL := frac2level(swFrac, 0.8, 0.95)
-	st := tile(outer, "SWAP", fmt.Sprintf("%.0f%%", swFrac*100), sevColor(swL), sevColor(swL),
+	st := tile(m.tile == 3, outer, "SWAP", fmt.Sprintf("%.0f%%", swFrac*100), sevColor(swL), sevColor(swL),
 		bar(swFrac, iw), spark(series(hist, func(x Sys) float64 { return x.SwapOutBps }), iw, peak(series(hist, func(x Sys) float64 { return x.SwapOutBps }), 1<<20), "203"),
 		fmt.Sprintf("%s of %s used", gib(s.Swap.Used), gib(s.Swap.Total)),
 		sDim.Render(trunc(fmt.Sprintf("in %s  out %s", rate(y.SwapInBps), rate(y.SwapOutBps)), iw)))
@@ -193,7 +216,7 @@ func (m model) tilesView() string {
 	}
 	n := int(rShare*float64(iw) + 0.5)
 	rwBar := col("75", strings.Repeat("█", n)) + col("214", strings.Repeat("█", iw-n))
-	dt := tile(outer, "DISK", kfmt(io)+" IOPS", "75", "240",
+	dt := tile(m.tile == 4, outer, "DISK", kfmt(io)+" IOPS", "75", "240",
 		rwBar, spark(ioSeries, iw, peak(ioSeries, 100), "75"),
 		col("75", "read "+kfmt(y.ReadIOPS))+" "+col("214", "write "+kfmt(y.WriteIOPS)),
 		sDim.Render(trunc(fmt.Sprintf("%d swap files, %s", len(s.Files), gib(filesSize(s))), iw)))
