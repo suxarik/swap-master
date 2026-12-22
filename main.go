@@ -13,7 +13,7 @@ import (
 )
 
 // version is set at release time (-ldflags "-X main.version=...").
-var version = "0.10.0"
+var version = "0.10.1"
 
 func main() {
 	once := flag.Bool("once", false, "print a report and exit (no TUI)")
@@ -21,6 +21,8 @@ func main() {
 	tree := flag.Bool("tree", false, "with --once: print the parent/child tree")
 	apps := flag.Bool("apps", false, "with --once: group by application")
 	interval := flag.Duration("interval", 2*time.Second, "pause between live samples of CPU, RAM and I/O (each sample takes about 1s)")
+	flag.DurationVar(&rescanEvery, "rescan", 0, "pause between background refreshes of the process list (default: automatic, from how long a scan takes)")
+	flag.BoolVar(&noRescan, "no-rescan", false, "do not refresh the process list in the background (r still refreshes)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *interval < time.Second {

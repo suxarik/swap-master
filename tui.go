@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -112,6 +113,10 @@ type model struct {
 	acc        *scanAcc
 	scanDone   int
 	scanTotal  int
+	scanStart  time.Time
+	lastFull   time.Time // when a full (not light) scan last finished
+	rescanGen  int       // invalidates scheduled refreshes that a newer scan replaced
+	measured   bool      // at least one scan has finished
 	status     string
 	statusBad  bool
 	conf       *confirm
@@ -124,15 +129,89 @@ func newModel() model {
 
 // beginScan starts a scan unless one is already running. The list that is on screen
 // stays visible: its values are kept (marked pending) until the new ones arrive.
-func (m *model) beginScan() tea.Cmd {
+func (m *model) beginScan(light bool) tea.Cmd {
 	if m.scanning {
 		return nil
 	}
 	m.scanning, m.loading = true, true
 	m.scanDone, m.scanTotal = 0, 0
+	m.scanStart = time.Now()
+	o := scanOpts{Light: light, Known: map[int]bool{}}
+	held := append([]Proc(nil), m.snap.Procs...)
+	sort.Slice(held, func(i, j int) bool { return held[i].Swapped > held[j].Swapped })
+	for i, p := range held {
+		if p.Swapped > 0 && i < lightHolders {
+			o.Known[p.PID] = true // the biggest holders; a full scan still finds the small ones
+		}
+	}
 	m.acc = newAcc(m.snap.Procs)
-	m.scanCh = startScan()
+	m.acc.light = light
+	m.scanCh = startScan(o)
 	return waitScan(m.scanCh)
+}
+
+// rescanEvery is a fixed pause between background refreshes (--rescan); 0 picks one
+// from how long the last scan took, so a slow, loaded machine is not hammered.
+// noRescan turns the background refresh off (--no-rescan).
+var (
+	rescanEvery time.Duration
+	noRescan    bool
+)
+
+// fullEvery is how often a refresh is a full scan instead of a light one, so a new
+// swap holder that is not among the biggest processes is still found.
+const fullEvery = 5 * time.Minute
+
+// lightHolders is how many of the biggest swap holders a light refresh re-measures.
+const lightHolders = 25
+
+// rescanPause is how long to wait after a scan that took d before the next one.
+func rescanPause(d time.Duration) time.Duration {
+	if rescanEvery > 0 {
+		return rescanEvery
+	}
+	p := 20 * d // keeps the scanning to about a twentieth of the time
+	if floor := rescanMinSec * time.Second; p < floor {
+		p = floor
+	}
+	if p > 2*time.Minute {
+		p = 2 * time.Minute
+	}
+	return p
+}
+
+// scheduleRescan arms the next background refresh, replacing any earlier one.
+func (m *model) scheduleRescan(after time.Duration) tea.Cmd {
+	if noRescan {
+		return nil
+	}
+	m.rescanGen++
+	gen := m.rescanGen
+	return tea.Tick(after, func(time.Time) tea.Msg { return rescanTick{gen: gen} })
+}
+
+// cursorKey identifies the row under the cursor so it can be found again after the list
+// is re-sorted. The top row is not followed: a cursor parked there tracks the top.
+func (m model) cursorKey() string {
+	if m.cursor == 0 {
+		return ""
+	}
+	if rows := m.rows(); m.cursor < len(rows) {
+		return rows[m.cursor].Key
+	}
+	return ""
+}
+
+func (m *model) followCursor(key string) {
+	if key == "" {
+		return
+	}
+	for i, r := range m.rows() {
+		if r.Key == key {
+			m.cursor = i
+			return
+		}
+	}
 }
 
 func (m model) Init() tea.Cmd {
@@ -149,13 +228,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 	case startScanMsg:
-		cmd := m.beginScan()
+		cmd := m.beginScan(false)
 		return m, cmd
 	case scanEventMsg:
 		if msg.ch != m.scanCh || m.acc == nil {
 			return m, nil // an old scan
 		}
 		ev := msg.ev
+		key := m.cursorKey()
 		m.acc.apply(ev)
 		m.scanDone, m.scanTotal = m.acc.done, m.acc.total
 		if ev.Err != nil {
@@ -163,10 +243,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if !ev.Final {
 			m.snap = m.acc.snapshot(false) // draw what we know right now
+			m.followCursor(key)
 			m.clamp()
 			return m, waitScan(msg.ch)
 		}
-		m.scanning, m.loading = false, false
+		m.scanning, m.loading, m.measured = false, false, true
+		if !m.acc.light {
+			m.lastFull = time.Now()
+		}
+		took := time.Since(m.scanStart)
 		m.snap = m.acc.snapshot(true)
 		for _, p := range m.snap.Procs {
 			m.recordPID(p.PID, p.Name, PSample{At: m.snap.At, Swapped: p.Swapped, Footprint: p.Footprint, RSS: p.RSS})
@@ -182,15 +267,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.acc = nil
 		debug.FreeOSMemory() // a scan allocates a lot of short-lived data; give it back
+		m.followCursor(key)
 		m.clamp()
+		return m, m.scheduleRescan(rescanPause(took))
 	case doneMsg:
 		m.status, m.statusBad = msg.text, msg.err != nil
 		if msg.err != nil {
 			m.status = msg.err.Error()
 		}
-		return m, tea.Tick(1500*time.Millisecond, func(time.Time) tea.Msg { return rescanTick{} })
+		return m, tea.Tick(1500*time.Millisecond, func(time.Time) tea.Msg { return rescanTick{full: true, force: true} })
 	case rescanTick:
-		cmd := m.beginScan()
+		if !msg.force && msg.gen != m.rescanGen {
+			return m, nil // a newer scan replaced this timer
+		}
+		cmd := m.beginScan(!msg.full && time.Since(m.lastFull) < fullEvery)
 		return m, cmd
 	case pidSampleMsg:
 		if msg.gen != m.detailGen {
@@ -242,7 +332,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-type rescanTick struct{}
+// rescanTick asks for a refresh. Timers carry the generation that armed them; a forced
+// one (after a kill) always runs. full asks for a complete scan.
+type rescanTick struct {
+	gen         int
+	full, force bool
+}
 
 func (m *model) clamp() {
 	n := len(m.rows())
@@ -577,7 +672,7 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "r":
-		cmd = m.beginScan()
+		cmd = m.beginScan(false)
 	case "S":
 		if !canCleanSwap {
 			m.status, m.statusBad = osName+" cannot empty swap: kill or quit the processes that hold it (x / X)", true
@@ -756,7 +851,7 @@ func (m model) View() string {
 		if r.Proc != nil {
 			pid, usr, fp, path = fmt.Sprint(r.Proc.PID), trunc(r.Proc.User, 10), human(r.Proc.Footprint), r.Proc.Path
 			own = human(r.Own)
-			if r.Proc.Pending {
+			if r.Proc.Pending && r.Proc.Swapped == 0 {
 				own = "…" // not measured yet in this scan
 			}
 			if r.Ghost {
@@ -973,12 +1068,14 @@ func (m model) headerView() string {
 	for _, p := range s.Procs {
 		tot += p.Swapped
 	}
-	if m.loading && m.scanTotal > 0 {
+	if m.loading && m.measured {
+		out = append(out, sDim.Render(trunc(fmt.Sprintf("%d processes hold %s swapped out or compressed in RAM · refreshing in the background (%d of %d)…", len(s.Procs), human(tot), m.scanDone, m.scanTotal), m.w)))
+	} else if m.loading && m.scanTotal > 0 {
 		out = append(out, sWarn.Render(trunc(fmt.Sprintf("measuring swap: %d of %d processes, biggest first. The list is usable meanwhile; \"…\" means not measured yet.", m.scanDone, m.scanTotal), m.w)))
 	} else if m.loading {
 		out = append(out, sWarn.Render("listing processes…"))
 	} else {
-		out = append(out, sDim.Render(trunc(fmt.Sprintf("%d processes hold %s swapped out or compressed in RAM (swap files hold part of it)", len(s.Procs), human(tot)), m.w)))
+		out = append(out, sDim.Render(trunc(fmt.Sprintf("%d processes hold %s swapped out or compressed in RAM · updated %s ago (swap files hold part of it)", len(s.Procs), human(tot), age(time.Since(s.At))), m.w)))
 	}
 	if !s.Root && s.Total > 0 {
 		out = append(out, sWarn.Render(trunc(rootNotice(s), m.w)))

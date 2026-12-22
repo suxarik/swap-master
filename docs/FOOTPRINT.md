@@ -55,6 +55,15 @@ of 800 processes is a burst of ~19 s of CPU, and on a heavily loaded machine (lo
    likely swap holders are on screen within about a second even when the machine is struggling.
 3. When the scan ends, the processes that hold no swap drop out of the list.
 4. A refresh (`r`) keeps the old list on screen, with its previous values, while it re-measures.
+5. **The list keeps itself current.** The dashboard tiles sample every couple of seconds, and the process list
+   re-scans in the background as well, so what you see matches the tiles: a stopped app drops off the list by
+   itself. On macOS a full scan costs about 17 s of CPU, so a background refresh is *light*: it re-measures the
+   25 biggest holders from the last scan plus the 10 biggest processes, all at low priority (about 4 s of CPU
+   on a busy machine, measured). The pause between refreshes is at least 45 s on macOS and grows to 20x the time
+   the last scan took, up to 2 minutes, so a loaded machine is not hammered. Every 5 minutes a refresh is a
+   full scan, to find a new, small holder. `--rescan <duration>` sets a fixed pause, `--no-rescan` turns the
+   background refresh off, and `r` always does a full scan now. On Linux a scan reads `/proc` and costs next to
+   nothing, so it refreshes every 5 s. The summary line says `updated 12s ago` so you can tell how fresh the list is.
 
 Measured on a machine at load average ~14: first rows after **0.2 s**, first measurements after 1.2 s, scan complete
 after ~30 s (previously: an empty list for the whole 30 s). Linux has no such cost by design: `VmSwap` comes
