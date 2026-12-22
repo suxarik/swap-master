@@ -65,9 +65,10 @@ type model struct {
 	pidHist    map[int][]PSample // per-process swap history, keyed by PID
 	pidName    map[int]string    // guards against PID reuse
 	detailPID  int               // the process the details view is bound to
-	detailGen  int               // invalidates sample ticks of a closed details view
-	detailGone bool              // the inspected process has exited
-	hist       []Sys             // recent samples for the history sparklines
+	help       bool
+	detailGen  int   // invalidates sample ticks of a closed details view
+	detailGone bool  // the inspected process has exited
+	hist       []Sys // recent samples for the history sparklines
 	cursor     int
 	offset     int
 	sel        map[int]bool
@@ -265,6 +266,14 @@ func (m *model) setOpen(r Row, open bool) bool {
 func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	s := k.String()
 
+	if m.help { // any key closes the help screen
+		m.help = false
+		if s == "ctrl+c" {
+			return m, tea.Quit
+		}
+		return m, nil
+	}
+
 	if m.conf != nil {
 		c := m.conf
 		if c.worst == riskCritical { // dangerous: must type "yes"
@@ -346,6 +355,8 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 
 	switch s {
+	case "?":
+		m.help = true
 	case "ctrl+c", "q":
 		if m.detail {
 			m.detail = false
@@ -531,6 +542,9 @@ func trunc(s string, n int) string {
 func (m model) View() string {
 	var b strings.Builder
 	b.WriteString(m.headerView())
+	if m.help {
+		return b.String() + "\n" + m.helpView() + "\n\n" + m.hintBar()
+	}
 
 	if m.detail {
 		out := b.String() + m.detailView()

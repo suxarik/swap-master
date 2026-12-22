@@ -25,6 +25,9 @@ The RAM tile is a stacked bar like Activity Monitor's: app + wired + compressed 
 needs the space. A "full" Mac with a big cache segment is healthy; `top`'s "used" counts the cache, which
 is why it always looks full. The percentage next to it is the kernel's own "available" figure.
 
+The footer is a single row of key chips. On a narrow terminal it first tightens the chips, then drops the
+least important hints (the core five, ↑↓ enter x ? q, are kept), and `?` opens a full help screen with every key.
+
 Keys: ↑↓ move · ←→ collapse/expand (← on a leaf jumps to its parent) · `[` `]` collapse/expand all ·
 t view · space select row · c select whole subtree/group · a all · u none · enter details
 (or expand an app group) · s sort · / search (n / N next / prev match) · f filter · x SIGTERM · X SIGKILL · p `purge` · r refresh · q quit.
