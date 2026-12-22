@@ -1,0 +1,600 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"syscall"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+var (
+	sTitle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
+	sDim    = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
+	sHead   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
+	sCursor = lipgloss.NewStyle().Background(lipgloss.Color("236")).Bold(true)
+	sWarn   = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	sBad    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("196"))
+	sOK     = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+)
+
+type sortKey int
+
+const (
+	sortSwap sortKey = iota
+	sortFootprint
+	sortRSS
+	sortPID
+	sortName
+)
+
+func (s sortKey) String() string {
+	return [...]string{"swapped", "footprint", "resident", "pid", "name"}[s]
+}
+
+type scanMsg struct {
+	snap Snapshot
+	err  error
+}
+type doneMsg struct {
+	text string
+	err  error
+}
+
+type confirm struct {
+	action string // "term", "kill", "purge"
+	procs  []Proc
+}
+
+type model struct {
+	snap      Snapshot
+	cursor    int
+	offset    int
+	sel       map[int]bool
+	sortBy    sortKey
+	mode      viewMode
+	closed    map[string]bool // collapsed tree nodes
+	open      map[string]bool // expanded app groups
+	filter    string
+	filtering bool
+	detail    bool
+	cmdline   string
+	loading   bool
+	status    string
+	statusBad bool
+	conf      *confirm
+	w, h      int
+}
+
+func newModel() model {
+	return model{sel: map[int]bool{}, closed: map[string]bool{}, open: map[string]bool{}, mode: modeTree, loading: true, w: 100, h: 30}
+}
+
+func rescan() tea.Cmd {
+	return func() tea.Msg {
+		s, err := scan()
+		return scanMsg{s, err}
+	}
+}
+
+func (m model) Init() tea.Cmd { return rescan() }
+
+// rows returns the display rows for the current mode, filter and sort.
+func (m model) rows() []Row {
+	return buildRows(m.snap, m.mode, m.filter, m.sortBy, m.closed, m.open)
+}
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+	case scanMsg:
+		m.loading = false
+		if msg.err != nil {
+			m.status, m.statusBad = msg.err.Error(), true
+		} else {
+			m.snap = msg.snap
+			// drop selections of processes that are gone
+			alive := map[int]bool{}
+			for _, p := range m.snap.Procs {
+				alive[p.PID] = true
+			}
+			for pid := range m.sel {
+				if !alive[pid] {
+					delete(m.sel, pid)
+				}
+			}
+		}
+		m.clamp()
+	case doneMsg:
+		m.status, m.statusBad = msg.text, msg.err != nil
+		if msg.err != nil {
+			m.status = msg.err.Error()
+		}
+		m.loading = true
+		return m, tea.Tick(1500*time.Millisecond, func(time.Time) tea.Msg { return rescanTick{} })
+	case rescanTick:
+		return m, rescan()
+	case tea.KeyMsg:
+		return m.key(msg)
+	}
+	return m, nil
+}
+
+type rescanTick struct{}
+
+func (m *model) clamp() {
+	n := len(m.rows())
+	if m.cursor >= n {
+		m.cursor = n - 1
+	}
+	if m.cursor < 0 {
+		m.cursor = 0
+	}
+	vis := m.visible()
+	if m.cursor < m.offset {
+		m.offset = m.cursor
+	}
+	if m.cursor >= m.offset+vis {
+		m.offset = m.cursor - vis + 1
+	}
+	if m.offset < 0 {
+		m.offset = 0
+	}
+}
+
+func (m model) visible() int {
+	v := m.h - 9
+	if v < 3 {
+		v = 3
+	}
+	return v
+}
+
+func (m model) targets() []Proc {
+	if len(m.sel) > 0 {
+		var out []Proc
+		for _, p := range m.snap.Procs {
+			if m.sel[p.PID] {
+				out = append(out, p)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	rows := m.rows()
+	if m.cursor < len(rows) {
+		return rows[m.cursor].Members
+	}
+	return nil
+}
+
+func (m *model) toggleSel(ps []Proc) {
+	all := true
+	for _, p := range ps {
+		if !m.sel[p.PID] {
+			all = false
+		}
+	}
+	for _, p := range ps {
+		if all {
+			delete(m.sel, p.PID)
+		} else {
+			m.sel[p.PID] = true
+		}
+	}
+}
+
+// expand sets a row open/closed; returns false if it has nothing to expand.
+func (m *model) setOpen(r Row, open bool) bool {
+	if !r.HasKids {
+		return false
+	}
+	if m.mode == modeApp {
+		m.open[r.Key] = open
+	} else {
+		m.closed[r.Key] = !open
+	}
+	return true
+}
+
+func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	s := k.String()
+
+	if m.conf != nil {
+		switch s {
+		case "y", "Y":
+			c := m.conf
+			m.conf = nil
+			return m, runConfirmed(c)
+		default:
+			m.conf = nil
+			m.status, m.statusBad = "cancelled", false
+		}
+		return m, nil
+	}
+
+	if m.filtering {
+		switch s {
+		case "enter", "esc":
+			m.filtering = false
+		case "backspace":
+			if r := []rune(m.filter); len(r) > 0 {
+				m.filter = string(r[:len(r)-1])
+			}
+		default:
+			if len(k.Runes) > 0 {
+				m.filter += string(k.Runes)
+			}
+		}
+		m.cursor, m.offset = 0, 0
+		m.clamp()
+		return m, nil
+	}
+
+	switch s {
+	case "ctrl+c", "q":
+		if m.detail {
+			m.detail = false
+			return m, nil
+		}
+		return m, tea.Quit
+	case "esc":
+		m.detail = false
+		m.filter = ""
+	case "up":
+		m.cursor--
+	case "down":
+		m.cursor++
+	case "pgup":
+		m.cursor -= m.visible()
+	case "pgdown":
+		m.cursor += m.visible()
+	case "g", "home":
+		m.cursor = 0
+	case "G", "end":
+		m.cursor = 1 << 30
+	case " ":
+		rows := m.rows()
+		if m.cursor < len(rows) {
+			m.toggleSel(rows[m.cursor].Members)
+			m.cursor++
+		}
+	case "c": // select a whole subtree / group
+		rows := m.rows()
+		if m.cursor < len(rows) {
+			m.toggleSel(rows[m.cursor].Subtree)
+		}
+	case "a":
+		for _, p := range m.snap.Procs {
+			if matches(p, strings.ToLower(m.filter)) {
+				m.sel[p.PID] = true
+			}
+		}
+	case "t":
+		m.mode = (m.mode + 1) % 3
+		m.cursor, m.offset = 0, 0
+	case "right", "l":
+		if rows := m.rows(); m.cursor < len(rows) {
+			m.setOpen(rows[m.cursor], true)
+		}
+	case "left", "h":
+		rows := m.rows()
+		if m.cursor < len(rows) {
+			r := rows[m.cursor]
+			if !(r.Open && m.setOpen(r, false)) {
+				for i := m.cursor - 1; i >= 0; i-- { // jump to parent row
+					if rows[i].Depth < r.Depth {
+						m.cursor = i
+						break
+					}
+				}
+			}
+		}
+	case "[": // collapse all
+		for _, r := range m.rows() {
+			m.setOpen(r, false)
+		}
+		m.cursor, m.offset = 0, 0
+	case "]": // expand all
+		if m.mode == modeApp {
+			for _, r := range m.rows() {
+				m.setOpen(r, true)
+			}
+		} else {
+			m.closed = map[string]bool{}
+		}
+	case "u":
+		m.sel = map[int]bool{}
+	case "s":
+		m.sortBy = (m.sortBy + 1) % 5
+		m.cursor, m.offset = 0, 0
+	case "/":
+		m.filtering = true
+	case "enter", "i":
+		rows := m.rows()
+		if m.cursor < len(rows) {
+			r := rows[m.cursor]
+			switch {
+			case r.Proc == nil: // app group header: expand/collapse
+				m.setOpen(r, !r.Open)
+			default:
+				m.detail = !m.detail
+				if m.detail {
+					m.cmdline = fullCommand(r.Proc.PID)
+				}
+			}
+		}
+	case "r":
+		m.loading = true
+		return m, rescan()
+	case "x", "X", "p":
+		act := map[string]string{"x": "term", "X": "kill", "p": "purge"}[s]
+		c := &confirm{action: act}
+		if act != "purge" {
+			c.procs = m.targets()
+			if len(c.procs) == 0 {
+				return m, nil
+			}
+		}
+		m.conf = c
+	}
+	m.clamp()
+	return m, nil
+}
+
+func runConfirmed(c *confirm) tea.Cmd {
+	return func() tea.Msg {
+		if c.action == "purge" {
+			text, err := purge()
+			return doneMsg{text, err}
+		}
+		sig := syscall.SIGTERM
+		if c.action == "kill" {
+			sig = syscall.SIGKILL
+		}
+		var ok, fail int
+		var firstErr error
+		var freed int64
+		for _, p := range c.procs {
+			if err := signalProc(p.PID, sig); err != nil {
+				fail++
+				if firstErr == nil {
+					firstErr = fmt.Errorf("pid %d (%s): %v", p.PID, p.Name, err)
+				}
+				continue
+			}
+			ok++
+			freed += p.Swapped
+		}
+		text := fmt.Sprintf("sent %s to %d process(es), up to %s of swap/compressed memory to be freed", sig, ok, human(freed))
+		if fail > 0 {
+			return doneMsg{text, fmt.Errorf("%s; %d failed, first: %v", text, fail, firstErr)}
+		}
+		return doneMsg{text, nil}
+	}
+}
+
+func bar(frac float64, width int) string {
+	if frac < 0 {
+		frac = 0
+	}
+	if frac > 1 {
+		frac = 1
+	}
+	n := int(frac*float64(width) + 0.5)
+	st := sOK
+	if frac > 0.85 {
+		st = sBad
+	} else if frac > 0.6 {
+		st = sWarn
+	}
+	return st.Render(strings.Repeat("█", n)) + sDim.Render(strings.Repeat("░", width-n))
+}
+
+func trunc(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	if n <= 1 {
+		return "…"
+	}
+	return string(r[:n-1]) + "…"
+}
+
+func (m model) View() string {
+	var b strings.Builder
+	s := m.snap
+
+	b.WriteString(sTitle.Render("swap-master") + sDim.Render("  macOS swap by process") + "\n")
+	frac := 0.0
+	if s.Swap.Total > 0 {
+		frac = float64(s.Swap.Used) / float64(s.Swap.Total)
+	}
+	var fsz int64
+	for _, f := range s.Files {
+		fsz += f.Size
+	}
+	b.WriteString(fmt.Sprintf("Swap %s %s of %s (%.0f%%), free %s\n", bar(frac, 24), human(s.Swap.Used), human(s.Swap.Total), frac*100, human(s.Swap.Free)))
+	dir := "-"
+	if len(s.Files) > 0 {
+		dir = s.Files[0].Path[:strings.LastIndex(s.Files[0].Path, "/")+1] + "swapfile*"
+	}
+	var tot int64
+	for _, p := range s.Procs {
+		tot += p.Swapped
+	}
+	b.WriteString(sDim.Render(fmt.Sprintf("%d swap files on disk (%s, %s)   %d processes hold %s swapped or compressed (swap files hold part of it)", len(s.Files), dir, human(fsz), len(s.Procs), human(tot))) + "\n")
+	if !s.Root && s.Total > 0 {
+		b.WriteString(sWarn.Render(fmt.Sprintf("not root: %d of %d processes (other users') cannot be inspected. Run with sudo for everything.", s.Skipped, s.Total)) + "\n")
+	} else {
+		b.WriteString("\n")
+	}
+
+	if m.detail {
+		out := b.String() + m.detailView()
+		if m.conf != nil {
+			out += "\n" + m.confirmView()
+		} else if m.status != "" {
+			out += "\n" + trunc(m.status, m.w)
+		}
+		return out
+	}
+
+	hdr := fmt.Sprintf("  %7s %-10s %10s %10s %10s  %-30s %s", "PID", "USER", "SWAPPED", "TOTAL", "FOOTPRINT", "NAME", "PATH")
+	title := m.mode.String() + " view, sorted by " + m.sortBy.String()
+	if m.filter != "" || m.filtering {
+		title += "   filter: " + m.filter
+		if m.filtering {
+			title += "▏"
+		}
+	}
+	b.WriteString(sDim.Render(title) + "\n")
+	b.WriteString(sHead.Render(trunc(hdr, m.w)) + "\n")
+
+	rows := m.rows()
+	vis := m.visible()
+	if m.loading && len(rows) == 0 {
+		b.WriteString(sDim.Render("scanning processes…") + "\n")
+	}
+	pathW := m.w - 2 - 7 - 1 - 10 - 1 - 10 - 1 - 10 - 1 - 10 - 2 - 30 - 1
+	if pathW < 10 {
+		pathW = 10
+	}
+	for i := m.offset; i < len(rows) && i < m.offset+vis; i++ {
+		r := rows[i]
+		mark := "  "
+		if r.Proc != nil && m.sel[r.Proc.PID] {
+			mark = "● "
+		} else if r.Proc == nil && allSelected(m.sel, r.Members) {
+			mark = "● "
+		}
+		marker := "  "
+		if r.HasKids {
+			marker = "▸ "
+			if r.Open {
+				marker = "▾ "
+			}
+		}
+		label := strings.Repeat("  ", r.Depth) + marker + r.Label
+		if r.Proc == nil {
+			label = fmt.Sprintf("%s (%d)", label, r.Count)
+		} else if m.mode == modeTree && r.HasKids && !r.Open {
+			label = fmt.Sprintf("%s (+%d)", label, r.Count-1)
+		}
+		pid, usr, own, tot, fp, path := "", "", "", "", "", ""
+		if r.Proc != nil {
+			pid, usr, fp, path = fmt.Sprint(r.Proc.PID), trunc(r.Proc.User, 10), human(r.Proc.Footprint), r.Proc.Path
+			own = human(r.Own)
+			if r.Ghost {
+				own = "-"
+			}
+		}
+		if m.mode != modeFlat && (r.HasKids || r.Proc == nil) {
+			tot = human(r.Agg)
+		}
+		line := fmt.Sprintf("%s%7s %-10s %10s %10s %10s  %-30s %s", mark, pid, usr, own, tot, fp, trunc(label, 30), trunc(path, pathW))
+		line = trunc(line, m.w)
+		switch {
+		case i == m.cursor:
+			line = sCursor.Render(line)
+		case r.Ghost:
+			line = sDim.Render(line)
+		case r.Proc != nil && isCritical(*r.Proc):
+			line = sWarn.Render(line)
+		}
+		b.WriteString(line + "\n")
+	}
+	for n := len(rows) - m.offset; n < vis; n++ {
+		b.WriteString("\n")
+	}
+
+	b.WriteString("\n")
+	switch {
+	case m.conf != nil:
+		b.WriteString(m.confirmView())
+	case m.statusBad && m.status != "":
+		b.WriteString(sBad.Render(trunc(m.status, m.w)))
+	case m.loading:
+		b.WriteString(sDim.Render("scanning…"))
+	case m.status != "":
+		b.WriteString(sOK.Render(trunc(m.status, m.w)))
+	}
+	b.WriteString("\n")
+	help := "↑↓ move  ←→ fold  t view  [ ] fold all  space/c select  enter details  s sort  / filter  x TERM  X KILL  p purge  r refresh  q quit"
+	b.WriteString(sDim.Render(trunc(help, m.w)))
+	return b.String()
+}
+
+func (m model) confirmView() string {
+	c := m.conf
+	if c.action == "purge" {
+		return sWarn.Render("Run `purge` (drops disk cache; does NOT empty swap; needs root)?  y / n")
+	}
+	var names []string
+	var sz int64
+	crit := false
+	for _, p := range c.procs {
+		names = append(names, fmt.Sprintf("%s[%d]", p.Name, p.PID))
+		sz += p.Swapped
+		crit = crit || isCritical(p)
+	}
+	sig := "SIGTERM"
+	if c.action == "kill" {
+		sig = "SIGKILL (no cleanup, unsaved data is lost)"
+	}
+	msg := fmt.Sprintf("Send %s to %d process(es) holding %s: %s ?  y / n", sig, len(c.procs), human(sz), trunc(strings.Join(names, ", "), 60))
+	if crit {
+		msg = "⚠ INCLUDES SYSTEM-CRITICAL PROCESS (may log you out or crash the Mac). " + msg
+	}
+	return sBad.Render(trunc(msg, m.w*2))
+}
+
+func (m model) detailView() string {
+	rows := m.rows()
+	if m.cursor >= len(rows) {
+		return ""
+	}
+	if rows[m.cursor].Proc == nil {
+		return ""
+	}
+	p := *rows[m.cursor].Proc
+	var b strings.Builder
+	kv := func(k, v string) { b.WriteString(sHead.Render(fmt.Sprintf("%-11s", k)) + v + "\n") }
+	b.WriteString(sTitle.Render(fmt.Sprintf("%s  (pid %d)", p.Name, p.PID)) + "\n\n")
+	kv("user", p.User)
+	kv("path", p.Path)
+	kv("command", m.cmdline)
+	kv("swapped", human(p.Swapped)+" (swapped out or held in the memory compressor)")
+	kv("footprint", human(p.Footprint))
+	kv("resident", human(p.RSS))
+	if isCritical(p) {
+		b.WriteString("\n" + sBad.Render("system-critical process: killing it can log you out or crash the Mac") + "\n")
+	}
+	b.WriteString("\n" + sHead.Render("where the swapped memory comes from") + "\n")
+	for i, c := range p.Cats {
+		if i >= 8 {
+			break
+		}
+		b.WriteString(fmt.Sprintf("  %10s  %s\n", human(c.Swapped), c.Name))
+	}
+	b.WriteString("\n" + sDim.Render("macOS keeps swap in shared files, not per process: they live in the swapfile* files above and cannot be\nattributed to one file. Killing the process frees its pages at once; the OS shrinks the files later.") + "\n")
+	b.WriteString("\n" + sDim.Render("esc/enter back   x TERM   X KILL"))
+	return b.String()
+}
+
+func allSelected(sel map[int]bool, ps []Proc) bool {
+	if len(ps) == 0 {
+		return false
+	}
+	for _, p := range ps {
+		if !sel[p.PID] {
+			return false
+		}
+	}
+	return true
+}
