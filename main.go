@@ -45,6 +45,14 @@ func printReport(s Snapshot, n int, mode viewMode) {
 		fmt.Print(", encrypted")
 	}
 	fmt.Println()
+	if y := sampleSys(); y.OK {
+		pr := assess(y)
+		fmt.Printf("Pressure: %s (%s)\n", pr.Label, strings.Join(pr.Reasons, "; "))
+		fmt.Printf("CPU %.0f%% busy, load %.1f/%d | RAM %s of %s used (wired %s, compressed %s, %d%% free)\n",
+			y.CPUBusy(), y.Load1, y.Cores, human(y.MemUsed), human(y.MemTotal), human(y.Wired), human(y.Compressor), y.FreePct)
+		fmt.Printf("Swap in %s, out %s | disk %.0f IOPS (r %.0f / w %.0f)\n",
+			rate(y.SwapInBps), rate(y.SwapOutBps), y.ReadIOPS+y.WriteIOPS, y.ReadIOPS, y.WriteIOPS)
+	}
 	var sum int64
 	for _, f := range s.Files {
 		sum += f.Size
