@@ -53,7 +53,7 @@ func TestSignalRows(t *testing.T) {
 	for _, r := range signalRows(y) {
 		got[r.name] = r.level
 	}
-	want := map[string]int{"kernel memory pressure": 2, "swap fullness": 1, "swap out": 2, "memory available": 2, "load per core": 1, "swap in": 0}
+	want := map[string]int{kernelPressure: 2, "swap fullness": 1, "swap out": 2, "memory available": 2, "load per core": 1, "swap in": 0}
 	for k, v := range want {
 		if got[k] != v {
 			t.Errorf("%s: level %d, want %d", k, got[k], v)
@@ -130,9 +130,9 @@ func TestTileKeysAndClicks(t *testing.T) {
 
 func TestEveryTileScreenRenders(t *testing.T) {
 	want := [][]string{
-		{"PRESSURE", "signals behind the verdict", "kernel memory pressure", "swap fullness"},
+		{"PRESSURE", "signals behind the verdict", kernelPressure, "swap fullness"},
 		{"CPU", "user", "system", "load average"},
-		{"RAM", "app memory", "wired", "compressed", "cache", "available"},
+		{"RAM", "app memory", labelWired, labelCompressed, "cache", "available"},
 		{"SWAP", "swap traffic", "biggest holders", "gopls", "swapfile"},
 		{"DISK", "reads", "writes", "disk operations per second"},
 	}

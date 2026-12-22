@@ -114,3 +114,24 @@ func TestFocusHints(t *testing.T) {
 		t.Error("the normal bar should advertise tab for the tiles")
 	}
 }
+
+func TestEmptySwapKeyFollowsThePlatform(t *testing.T) {
+	m := histModel(150, 50)
+	m = send(m, runes("S"))
+	if canCleanSwap {
+		if m.conf == nil || m.conf.action != "emptyswap" {
+			t.Fatal("S should ask to confirm emptying swap")
+		}
+		if v := plain(m.View()); !strings.Contains(v, emptySwapTitle) {
+			t.Errorf("confirmation lacks its title: %q", emptySwapTitle)
+		}
+		m = send(m, runes("n"))
+		if m.conf != nil {
+			t.Error("any other key cancels")
+		}
+		return
+	}
+	if m.conf != nil || !m.statusBad || !strings.Contains(m.status, "cannot empty swap") {
+		t.Errorf("unsupported platforms explain themselves: conf=%v status=%q", m.conf, m.status)
+	}
+}
