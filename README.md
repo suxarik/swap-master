@@ -198,6 +198,7 @@ make brand     # regenerate icon, banner and the LinkedIn card
   them on Linux (amd64 and arm64) and macOS, and cross-compiles all targets.
 - **Screenshots.** `screenshot_test.go` renders the screens from synthetic data (no real processes), and
   `tools/ansi2svg.py` turns the ANSI output into SVG and PNG. Needs `rsvg-convert`.
+- **Changelog.** [CHANGELOG.md](CHANGELOG.md) lists every release; add a line under *Unreleased* with each change.
 - **Git flow.** `main` holds releases (tagged `vX.Y.Z`), `develop` is the integration branch, work happens on
   `feature/*` branches merged with `--no-ff`. Pushing a tag runs the release workflow.
 

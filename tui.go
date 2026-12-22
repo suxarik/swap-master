@@ -115,6 +115,7 @@ type model struct {
 	scanTotal  int
 	scanStart  time.Time
 	lastFull   time.Time // when a full (not light) scan last finished
+	rollTick   int       // rotates which processes a small refresh looks at
 	rescanGen  int       // invalidates scheduled refreshes that a newer scan replaced
 	measured   bool      // at least one scan has finished
 	status     string
@@ -133,16 +134,17 @@ func (m *model) beginScan(light bool) tea.Cmd {
 	if m.scanning {
 		return nil
 	}
-	m.scanning, m.loading = true, true
+	m.scanning, m.loading = true, !light // a small refresh is silent
 	m.scanDone, m.scanTotal = 0, 0
 	m.scanStart = time.Now()
-	o := scanOpts{Light: light, Known: map[int]bool{}}
-	held := append([]Proc(nil), m.snap.Procs...)
-	sort.Slice(held, func(i, j int) bool { return held[i].Swapped > held[j].Swapped })
-	for i, p := range held {
-		if p.Swapped > 0 && i < lightHolders {
-			o.Known[p.PID] = true // the biggest holders; a full scan still finds the small ones
+	o := scanOpts{Light: light}
+	if light {
+		cur := 0
+		if rows := m.rows(); m.cursor < len(rows) && rows[m.cursor].Proc != nil {
+			cur = rows[m.cursor].Proc.PID
 		}
+		o.Only = pickWindow(m.snap, cur, m.rollTick)
+		m.rollTick++
 	}
 	m.acc = newAcc(m.snap.Procs)
 	m.acc.light = light
@@ -158,19 +160,72 @@ var (
 	noRescan    bool
 )
 
-// fullEvery is how often a refresh is a full scan instead of a light one, so a new
-// swap holder that is not among the biggest processes is still found.
-const fullEvery = 5 * time.Minute
+// fullEvery is how often a refresh is a full scan instead of a small one, so a new
+// swap holder that the small ones do not look at is still found.
+const fullEvery = 10 * time.Minute
 
-// lightHolders is how many of the biggest swap holders a light refresh re-measures.
-const lightHolders = 25
+// Each small refresh measures a handful of processes, so rows change one by one in
+// place instead of the whole list at once: the biggest holders go round quickly, the
+// small ones slowly, the process under the cursor every time, and the biggest process
+// that is not a holder yet (a new, hungry app) is checked on every round.
+const (
+	rollHead = 25 // the biggest holders
+	rollNew  = 8  // the biggest processes not listed as holders
+)
+
+// pickWindow chooses the PIDs for one small refresh. tick advances the rotation.
+func pickWindow(s Snapshot, cursorPID, tick int) map[int]bool {
+	held := append([]Proc(nil), s.Procs...)
+	sort.Slice(held, func(i, j int) bool {
+		if held[i].Swapped != held[j].Swapped {
+			return held[i].Swapped > held[j].Swapped
+		}
+		return held[i].PID < held[j].PID
+	})
+	isHeld := map[int]bool{}
+	for _, p := range held {
+		isHeld[p.PID] = true
+	}
+	head, tail := held, []Proc(nil)
+	if len(held) > rollHead {
+		head, tail = held[:rollHead], held[rollHead:]
+	}
+	var fresh []Proc // listed by ps, never measured as a holder
+	for pid, p := range s.All {
+		if !isHeld[pid] {
+			fresh = append(fresh, p)
+		}
+	}
+	sort.Slice(fresh, func(i, j int) bool {
+		if fresh[i].RSS != fresh[j].RSS {
+			return fresh[i].RSS > fresh[j].RSS
+		}
+		return fresh[i].PID < fresh[j].PID
+	})
+	if len(fresh) > rollNew {
+		fresh = fresh[:rollNew]
+	}
+	only := map[int]bool{}
+	take := func(list []Proc, n, off int) {
+		for i := 0; i < n && i < len(list); i++ {
+			only[list[(off+i)%len(list)].PID] = true
+		}
+	}
+	take(head, 2, tick*2)
+	take(tail, 2, tick*2)
+	take(fresh, 1, tick)
+	if cursorPID > 0 {
+		only[cursorPID] = true
+	}
+	return only
+}
 
 // rescanPause is how long to wait after a scan that took d before the next one.
 func rescanPause(d time.Duration) time.Duration {
 	if rescanEvery > 0 {
 		return rescanEvery
 	}
-	p := 20 * d // keeps the scanning to about a twentieth of the time
+	p := 10 * d // keeps the scanning to about a tenth of the time
 	if floor := rescanMinSec * time.Second; p < floor {
 		p = floor
 	}
@@ -254,7 +309,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		took := time.Since(m.scanStart)
 		m.snap = m.acc.snapshot(true)
 		for _, p := range m.snap.Procs {
-			m.recordPID(p.PID, p.Name, PSample{At: m.snap.At, Swapped: p.Swapped, Footprint: p.Footprint, RSS: p.RSS})
+			if m.acc.fresh[p.PID] { // old values of processes not re-measured would flatten the history
+				m.recordPID(p.PID, p.Name, PSample{At: m.snap.At, Swapped: p.Swapped, Footprint: p.Footprint, RSS: p.RSS})
+			}
 		}
 		alive := map[int]bool{} // drop selections of processes that are gone
 		for _, p := range m.snap.Procs {
