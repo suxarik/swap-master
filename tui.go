@@ -18,6 +18,7 @@ var (
 	sWarn   = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
 	sBad    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("196"))
 	sOK     = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	sMatch  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("226"))
 )
 
 type sortKey int
@@ -56,24 +57,27 @@ type confirm struct {
 }
 
 type model struct {
-	snap      Snapshot
-	sys       Sys
-	cursor    int
-	offset    int
-	sel       map[int]bool
-	sortBy    sortKey
-	mode      viewMode
-	closed    map[string]bool // collapsed tree nodes
-	open      map[string]bool // expanded app groups
-	filter    string
-	filtering bool
-	detail    bool
-	cmdline   string
-	loading   bool
-	status    string
-	statusBad bool
-	conf      *confirm
-	w, h      int
+	snap       Snapshot
+	sys        Sys
+	cursor     int
+	offset     int
+	sel        map[int]bool
+	sortBy     sortKey
+	mode       viewMode
+	closed     map[string]bool // collapsed tree nodes
+	open       map[string]bool // expanded app groups
+	filter     string
+	filtering  bool
+	searching  bool
+	search     string
+	searchFrom int
+	detail     bool
+	cmdline    string
+	loading    bool
+	status     string
+	statusBad  bool
+	conf       *confirm
+	w, h       int
 }
 
 func newModel() model {
@@ -230,6 +234,27 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if m.searching {
+		switch s {
+		case "enter":
+			m.searching = false
+		case "esc":
+			m.searching, m.search, m.cursor = false, "", m.searchFrom
+		case "backspace":
+			if r := []rune(m.search); len(r) > 0 {
+				m.search = string(r[:len(r)-1])
+			}
+			m.jump(m.searchFrom, 1, true)
+		default:
+			if len(k.Runes) > 0 {
+				m.search += string(k.Runes)
+				m.jump(m.searchFrom, 1, true)
+			}
+		}
+		m.clamp()
+		return m, nil
+	}
+
 	if m.filtering {
 		switch s {
 		case "enter", "esc":
@@ -257,7 +282,7 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "esc":
 		m.detail = false
-		m.filter = ""
+		m.filter, m.search = "", ""
 	case "up":
 		m.cursor--
 	case "down":
@@ -326,7 +351,13 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.sortBy = (m.sortBy + 1) % 5
 		m.cursor, m.offset = 0, 0
 	case "/":
+		m.searching, m.search, m.searchFrom = true, "", m.cursor
+	case "f":
 		m.filtering = true
+	case "n":
+		m.jump(m.cursor+1, 1, true)
+	case "N":
+		m.jump(m.cursor-1, -1, true)
 	case "enter", "i":
 		rows := m.rows()
 		if m.cursor < len(rows) {
@@ -456,6 +487,10 @@ func (m model) View() string {
 	for i := m.offset; i < len(rows) && i < m.offset+vis; i++ {
 		r := rows[i]
 		mark := "  "
+		hit := m.rowHit(r)
+		if hit {
+			mark = "◆ "
+		}
 		if r.Proc != nil && m.sel[r.Proc.PID] {
 			mark = "● "
 		} else if r.Proc == nil && allSelected(m.sel, r.Members) {
@@ -490,6 +525,8 @@ func (m model) View() string {
 		switch {
 		case i == m.cursor:
 			line = sCursor.Render(line)
+		case hit:
+			line = sMatch.Render(line)
 		case r.Ghost:
 			line = sDim.Render(line)
 		case r.Proc != nil && isCritical(*r.Proc):
@@ -505,6 +542,8 @@ func (m model) View() string {
 	switch {
 	case m.conf != nil:
 		b.WriteString(m.confirmView())
+	case m.searching || m.search != "":
+		b.WriteString(m.searchLine())
 	case m.statusBad && m.status != "":
 		b.WriteString(sBad.Render(trunc(m.status, m.w)))
 	case m.loading:
@@ -655,4 +694,73 @@ func (m model) headerView() string {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// rowHit reports whether the row itself matches the active search.
+func (m model) rowHit(r Row) bool {
+	q := strings.ToLower(m.search)
+	if q == "" {
+		return false
+	}
+	if r.Proc != nil {
+		return matches(*r.Proc, q)
+	}
+	return strings.Contains(strings.ToLower(r.Label), q)
+}
+
+// jump moves the cursor to the next matching row, starting at start and
+// walking in dir (+1 / -1), wrapping around the list.
+func (m *model) jump(start, dir int, inclusive bool) {
+	rows := m.rows()
+	n := len(rows)
+	if n == 0 || m.search == "" {
+		return
+	}
+	for k := 0; k < n; k++ {
+		i := ((start+dir*k)%n + n) % n
+		if m.rowHit(rows[i]) {
+			m.cursor = i
+			return
+		}
+	}
+}
+
+// searchLine is the footer while searching: query, position and any matches
+// that are hidden inside collapsed rows.
+func (m model) searchLine() string {
+	q := strings.ToLower(m.search)
+	rows := m.rows()
+	total, pos, hidden := 0, 0, 0
+	for i, r := range rows {
+		if m.rowHit(r) {
+			total++
+			if i <= m.cursor {
+				pos++
+			}
+		}
+		if q != "" && r.HasKids && !r.Open {
+			for _, p := range r.Subtree {
+				if (r.Proc == nil || p.PID != r.Proc.PID) && matches(p, q) {
+					hidden++
+				}
+			}
+		}
+	}
+	cur := ""
+	if m.searching {
+		cur = "▏"
+	}
+	line := sTitle.Render("/"+m.search+cur) + "  "
+	switch {
+	case m.search == "":
+		line += sDim.Render("type to search names, paths and pids")
+	case total == 0 && hidden == 0:
+		line += sBad.Render("no match")
+	default:
+		line += sDim.Render(fmt.Sprintf("match %d of %d", pos, total))
+	}
+	if hidden > 0 {
+		line += sWarn.Render(fmt.Sprintf("  (+%d inside collapsed rows: press ] to expand all)", hidden))
+	}
+	return trunc(line, m.w*3)
 }

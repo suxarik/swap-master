@@ -63,6 +63,8 @@ func (m model) hintBar() string {
 	switch {
 	case m.conf != nil:
 		hs = []hint{{key: "y", desc: "yes, do it"}, {key: "any other key", desc: "cancel", sep: true}}
+	case m.searching:
+		hs = []hint{{key: "type", desc: "jump to match"}, {key: "enter", desc: "keep"}, {key: "esc", desc: "cancel"}}
 	case m.filtering:
 		hs = []hint{{key: "type", desc: "filter the list"}, {key: "enter", desc: "keep filter"}, {key: "esc", desc: "clear"}}
 	case m.detail:
@@ -70,12 +72,15 @@ func (m model) hintBar() string {
 	default:
 		hs = []hint{
 			{key: "↑↓", desc: "move"}, {key: "←→", desc: "fold"}, {key: "[ ]", desc: "fold all"}, {key: "t", desc: "view"}, {key: "s", desc: "sort"},
-			{key: "/", desc: "filter", sep: true},
+			{key: "/", desc: "search", sep: true}, {key: "f", desc: "filter"},
 			{key: "space", desc: "select", sep: true}, {key: "c", desc: "subtree"}, {key: "a", desc: "all"}, {key: "u", desc: "none"},
 			{key: "enter", desc: "details", sep: true}, {key: "r", desc: "refresh"},
 			{key: "x", desc: "terminate", danger: true, sep: true}, {key: "X", desc: "force kill", danger: true}, {key: "p", desc: "purge cache", danger: true},
 			{key: "q", desc: "quit", sep: true},
 		}
+	}
+	if m.search != "" && !m.searching && !m.detail && m.conf == nil {
+		hs = append([]hint{{key: "n N", desc: "next / prev match"}, {key: "esc", desc: "clear search"}}, hs...)
 	}
 	return flow(hs, m.w)
 }
