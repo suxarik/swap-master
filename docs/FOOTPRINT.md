@@ -26,7 +26,7 @@ startup, breaks macOS code signing and trips antivirus tools.
 |---|---|---|
 | Memory (RSS), steady | ~42 MiB | **~27 MiB** |
 | CPU of the live dashboard, helpers included | ~20% of one core | **~2.6% of one core** |
-| First scan (one-off, helpers included) | ~21 s CPU, 8 workers | ~19 s CPU at low priority, 4 workers |
+| First scan (one-off, helpers included) | ~21 s CPU, 8 workers | ~19 s CPU, 4 workers; **rows on screen in 0.2 s** |
 
 What made the difference:
 
@@ -37,19 +37,29 @@ What made the difference:
 - **A small, steady heap.** The GC target is lowered (`GOGC=40`) and the memory a scan allocated is handed back
   to the OS right after it finishes. History is capped: about six minutes of system samples and 400 samples per
   inspected process.
-- **Scans are polite.** The per-process measurements run at `nice 10` with four workers, so inspecting a busy
-  machine does not slow it down further.
+- **Scans are polite, but not at your expense.** The measurements run on four workers, biggest processes first and
+  in batches. The first 120 run at normal priority so the likely holders show up quickly even on a loaded machine;
+  the long tail runs at `nice 10` so inspecting a busy machine does not slow it down further.
 - **Nothing runs unless it is on screen.** There is no background polling beyond the dashboard sampler
   (`--interval` slows it down; 1 s is the minimum) and the 2-second sample of the process whose details are open.
 
-### The first scan is the expensive part, on macOS
+### The first scan is the expensive part, on macOS, so it streams
 
 macOS only exposes per-process swap through `footprint`, which costs about 25 ms of CPU per process. A full scan
-of 800 processes is therefore a burst of ~19 s of CPU, spread over four low-priority workers (a few seconds of
-wall time), at startup and on every refresh (`r`) or after a kill. That is the floor with the tools macOS
-provides; running the whole thing with `sudo` does not make it cheaper. Linux has no such cost by design: `VmSwap` comes
-straight from `/proc/<pid>/status`, and the per-mapping `smaps` is only read for processes that actually have
-swap (the Linux runtime numbers have not been measured yet; only the binary sizes above).
+of 800 processes is a burst of ~19 s of CPU, and on a heavily loaded machine (load average 15 to 25) it takes about
+30 s of wall time. Waiting for all of it before drawing anything was the slowest possible design, so the scan
+**streams**, like `top` does:
+
+1. The process table (`ps`, about 50 ms) is drawn at once, ordered by size, with `…` in the SWAPPED column.
+2. Measurements arrive in batches of eight, **biggest processes first**, and the list re-sorts as they land. The
+   likely swap holders are on screen within about a second even when the machine is struggling.
+3. When the scan ends, the processes that hold no swap drop out of the list.
+4. A refresh (`r`) keeps the old list on screen, with its previous values, while it re-measures.
+
+Measured on a machine at load average ~14: first rows after **0.2 s**, first measurements after 1.2 s, scan complete
+after ~30 s (previously: an empty list for the whole 30 s). Linux has no such cost by design: `VmSwap` comes
+straight from `/proc/<pid>/status`, and the per-mapping `smaps` is only read for processes that actually have swap
+(the Linux runtime numbers have not been measured yet; only the binary sizes above).
 
 ## Reproduce
 
