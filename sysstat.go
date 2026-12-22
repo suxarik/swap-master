@@ -19,8 +19,9 @@ type Sys struct {
 	MemTotal, MemUsed        int64
 	Wired, Compressor        int64
 	Unused                   int64
-	FreePct                  int // "system-wide memory free percentage"
-	Level                    int // kernel pressure level: 1 normal, 2 warn, 4 critical
+	App, Cached              int64 // app memory, and reclaimable file cache
+	FreePct                  int   // "system-wide memory free percentage"
+	Level                    int   // kernel pressure level: 1 normal, 2 warn, 4 critical
 	SwapInBps, SwapOutBps    float64
 	ReadIOPS, WriteIOPS      float64
 	Swap                     SwapUsage
@@ -47,6 +48,44 @@ func unit(v, u string) int64 {
 }
 
 func atoi64(s string) int64 { n, _ := strconv.ParseInt(s, 10, 64); return n }
+
+var reVMPage = regexp.MustCompile(`page size of (\d+) bytes`)
+
+// vmBreakdown reads vm_stat and returns the same split Activity Monitor uses:
+//
+//	app memory  = anonymous pages - purgeable pages
+//	wired       = pages wired down
+//	compressed  = pages occupied by the compressor
+//	cached      = file-backed + purgeable pages (the OS can drop these at any time)
+//	free        = pages free
+//
+// "Memory used" is app + wired + compressed. Cached files are not counted as used,
+// which is why top's "used" (it includes the cache) looks full on a healthy Mac.
+func vmBreakdown(out string) (app, wired, compressed, cached, free int64, ok bool) {
+	page := int64(16384)
+	if m := reVMPage.FindStringSubmatch(out); m != nil {
+		page = atoi64(m[1])
+	}
+	val := map[string]int64{}
+	for _, line := range strings.Split(out, "\n") {
+		i := strings.LastIndex(line, ":")
+		if i < 0 {
+			continue
+		}
+		key := strings.Trim(strings.TrimSpace(line[:i]), `"`)
+		val[key] = atoi64(strings.TrimSuffix(strings.TrimSpace(line[i+1:]), "."))
+	}
+	anon, fileBacked, purg := val["Anonymous pages"], val["File-backed pages"], val["Pages purgeable"]
+	if anon == 0 && fileBacked == 0 {
+		return
+	}
+	app = (anon - purg) * page
+	wired = val["Pages wired down"] * page
+	compressed = val["Pages occupied by compressor"] * page
+	cached = (fileBacked + purg) * page
+	free = val["Pages free"] * page
+	return app, wired, compressed, cached, free, true
+}
 
 // sampleSys measures the system for about one second.
 // `top -l 2` gives a real CPU interval plus cumulative disk-operation and
@@ -102,6 +141,12 @@ func sampleSys() Sys {
 	if o, err := exec.Command("memory_pressure").Output(); err == nil {
 		if m := reFree.FindStringSubmatch(string(o)); m != nil {
 			s.FreePct, _ = strconv.Atoi(m[1])
+		}
+	}
+	if o, err := exec.Command("vm_stat").Output(); err == nil {
+		if app, wired, comp, cached, free, ok := vmBreakdown(string(o)); ok {
+			s.App, s.Wired, s.Compressor, s.Cached, s.Unused = app, wired, comp, cached, free
+			s.MemUsed = app + wired + comp // Activity Monitor's "Memory Used"
 		}
 	}
 	s.Swap = readSwapUsage()
