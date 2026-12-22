@@ -10,12 +10,20 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
+// version is set at release time.
+const version = "0.1.0"
+
 func main() {
 	once := flag.Bool("once", false, "print a report and exit (no TUI)")
 	top := flag.Int("n", 25, "rows to print with --once")
 	tree := flag.Bool("tree", false, "with --once: print the parent/child tree")
 	apps := flag.Bool("apps", false, "with --once: group by application")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("swap-master", version)
+		return
+	}
 
 	if *once {
 		snap, err := scan()
