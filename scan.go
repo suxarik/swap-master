@@ -67,18 +67,28 @@ type scanEvent struct {
 	Err      error
 }
 
+// scanOpts tunes one scan.
+type scanOpts struct {
+	// Light asks for a cheap refresh: re-measure only the processes in Known plus the
+	// biggest ones, at low priority. Platforms where a full scan is cheap ignore it.
+	// (On macOS nearly every process shows some compressed memory, so "all holders" would be
+	// no saving: Known is only the biggest of them.)
+	Light bool
+	Known map[int]bool // PIDs that held swap in the previous scan
+}
+
 // collect is the platform's collector; tests replace it. It calls emit for the
 // process table first, then for batches of measured processes, biggest first.
 var collect = collectProcs
 
 // startScan runs a scan in the background and streams its events.
-func startScan() <-chan scanEvent {
+func startScan(o scanOpts) <-chan scanEvent {
 	ch := make(chan scanEvent, 32)
 	go func() {
 		defer close(ch)
 		u := readSwapUsage()
 		ch <- scanEvent{Swap: &u, Files: readSwapFiles()}
-		err := collect(os.Geteuid() == 0, func(ev scanEvent) { ch <- ev })
+		err := collect(os.Geteuid() == 0, o, func(ev scanEvent) { ch <- ev })
 		ch <- scanEvent{Final: true, Err: err}
 	}()
 	return ch
@@ -93,6 +103,7 @@ type scanAcc struct {
 	total, done, skipped int
 	swap                 SwapUsage
 	files                []SwapFile
+	light                bool // a refresh, not a full scan
 }
 
 func newAcc(prev []Proc) *scanAcc {
@@ -135,10 +146,16 @@ func (a *scanAcc) apply(ev scanEvent) {
 	}
 }
 
-// live lists every known process (for drawing while the scan runs).
+// live lists what to draw while the scan runs. The first scan lists every process
+// (unmeasured ones show "…"). A refresh keeps the screen steady: only processes that
+// hold swap, with their old values until the new ones arrive.
 func (a *scanAcc) live() []Proc {
+	refresh := len(a.prev) > 0
 	out := make([]Proc, 0, len(a.all))
 	for _, p := range a.all {
+		if refresh && p.Swapped == 0 {
+			continue
+		}
 		out = append(out, p)
 	}
 	return out
@@ -181,13 +198,24 @@ func (a *scanAcc) snapshot(finished bool) Snapshot {
 func scan() (Snapshot, error) {
 	acc := newAcc(nil)
 	var err error
-	for ev := range startScan() {
+	for ev := range startScan(scanOpts{}) {
 		acc.apply(ev)
 		if ev.Err != nil {
 			err = fmt.Errorf("%s: %w", osName, ev.Err)
 		}
 	}
 	return acc.snapshot(true), err
+}
+
+// age formats how long ago something happened: "4s", "2m", "1h".
+func age(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	return fmt.Sprintf("%dh", int(d.Hours()))
 }
 
 func human(n int64) string {

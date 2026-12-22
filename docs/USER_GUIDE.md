@@ -36,6 +36,8 @@ swap-master --once -n 30        # the 30 biggest swap holders, plus the system n
 swap-master --once --tree       # as a parent/child tree
 swap-master --once --apps       # grouped by application
 swap-master --interval 5s       # sample CPU, RAM and I/O every 5 s instead of every ~3 s
+swap-master --rescan 2m         # refresh the process list every 2 minutes
+swap-master --no-rescan         # refresh the process list only when you press r
 ```
 
 ## 2. The screen at a glance
@@ -231,7 +233,7 @@ processes and memory categories.
 | `tab` / `shift+tab` | focus the dashboard tiles, then `←` `→`, `enter` |
 | `1`-`5` | open a tile screen directly |
 | `x`, `X`, `p`, `S` | terminate, force kill, purge or drop caches, empty swap (Linux) |
-| `r` | refresh now (re-scans every process) |
+| `r` | full refresh now (re-measures every process) |
 | `?` | help screen with every key |
 | `esc` | back, or clear search and filter |
 | `q` | quit (inside a screen: go back) |
@@ -265,6 +267,12 @@ lazily. Watch SWAP *traffic* and the process's own row; the file total follows l
 per-process swap is only available through `footprint`, about 25 ms of CPU per process, so a full scan takes a
 while on a loaded machine. swap-master measures the biggest processes first and updates the list as results come
 in; processes that hold no swap disappear when the scan ends. Details in [FOOTPRINT.md](FOOTPRINT.md).
+
+**The tiles move but the list looks old.** The list refreshes itself in the background (the summary line says
+`updated 12s ago`). On macOS a refresh re-measures only the 25 biggest holders and the 10 biggest processes, because
+a full scan costs about 17 s of CPU, and it runs at least 45 s apart. A full scan runs every 5 minutes, and `r` does
+one at once. Use `--rescan 20s` for a faster cycle (more CPU) or `--no-rescan` to refresh only by hand. An app you
+stopped disappears from the list on the next refresh.
 
 **`S` says macOS cannot empty swap.** Correct: the kernel manages its swap files and exposes no way to drain them.
 Quit or kill the holders, or reboot.
