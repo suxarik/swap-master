@@ -62,6 +62,7 @@ type confirm struct {
 type model struct {
 	snap       Snapshot
 	sys        Sys
+	hist       []Sys // recent samples for the history sparklines
 	cursor     int
 	offset     int
 	sel        map[int]bool
@@ -136,6 +137,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, rescan()
 	case sysMsg:
 		m.sys = msg.sys
+		if msg.sys.OK {
+			m.hist = append(m.hist, msg.sys)
+			if len(m.hist) > histMax {
+				m.hist = m.hist[len(m.hist)-histMax:]
+			}
+		}
 		return m, tea.Tick(2*time.Second, func(time.Time) tea.Msg { return sysTick{} })
 	case sysTick:
 		return m, sampleCmd()
@@ -774,6 +781,8 @@ func (m model) headerView() string {
 			rate(y.SwapInBps), rate(y.SwapOutBps), kfmt(y.ReadIOPS+y.WriteIOPS), kfmt(y.ReadIOPS), kfmt(y.WriteIOPS))
 	}
 	lines = append(lines, fmt.Sprintf("Swap %s %s of %s (%.0f%%)%s", bar(frac, 12), human(s.Swap.Used), human(s.Swap.Total), frac*100, io))
+
+	lines = append(lines, m.historyView())
 
 	var fsz, tot int64
 	for _, f := range s.Files {
