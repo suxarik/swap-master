@@ -268,11 +268,13 @@ per-process swap is only available through `footprint`, about 25 ms of CPU per p
 while on a loaded machine. swap-master measures the biggest processes first and updates the list as results come
 in; processes that hold no swap disappear when the scan ends. Details in [FOOTPRINT.md](FOOTPRINT.md).
 
-**The tiles move but the list looks old.** The list refreshes itself in the background (the summary line says
-`updated 12s ago`). On macOS a refresh re-measures only the 25 biggest holders and the 10 biggest processes, because
-a full scan costs about 17 s of CPU, and it runs at least 45 s apart. A full scan runs every 5 minutes, and `r` does
-one at once. Use `--rescan 20s` for a faster cycle (more CPU) or `--no-rescan` to refresh only by hand. An app you
-stopped disappears from the list on the next refresh.
+**The tiles move but the list looks old.** The list refreshes itself in the background, a few processes at a
+time, so rows change one by one instead of the whole screen at once. Each refresh looks at about five processes:
+the biggest holders go round in about a minute, the process under your cursor is refreshed every time, and the
+biggest process that is not a holder yet is checked too, so a newly started hungry app appears quickly. The summary
+line says `updated 12s ago`. Every 10 minutes a full scan re-measures everything, and `r` runs one at once. A
+stopped app leaves the list on the next refresh of the process table. `--rescan 2s` makes it faster (more CPU),
+`--no-rescan` refreshes only by hand.
 
 **`S` says macOS cannot empty swap.** Correct: the kernel manages its swap files and exposes no way to drain them.
 Quit or kill the holders, or reboot.

@@ -6,6 +6,23 @@ All notable changes to swap-master are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-22
+
+### Fixed
+- A background refresh no longer shrinks the process list to the few processes it measured. On macOS nearly every
+  process shows some compressed memory, so the list could drop from about 460 rows to 35 and jump back at the next
+  full scan.
+- The history chart of a process is no longer padded with old values of processes that were not re-measured.
+
+### Changed
+- The background refresh is a trickle of small, low-priority measurements instead of one burst: every few
+  seconds about five processes are re-measured (about 0.2 s of CPU) and their rows change in place. The biggest
+  holders go round in about a minute, the process under the cursor is refreshed every time, and the biggest process
+  that is not a holder yet is checked every round, so a new hungry app shows up quickly.
+- A full scan runs every 10 minutes (it was 5). The pause between refreshes is at least 4 s on macOS and grows to
+  10x the last refresh, up to 2 minutes.
+- A background refresh is silent: no progress line.
+
 ## [0.10.1] - 2026-12-22
 
 ### Added
@@ -112,7 +129,8 @@ All notable changes to swap-master are listed here. The format follows
 - A chip-style hint bar.
 - `--once` for a plain report.
 
-[Unreleased]: https://github.com/suxarik/swap-master/compare/v0.10.1...develop
+[Unreleased]: https://github.com/suxarik/swap-master/compare/v0.10.2...develop
+[0.10.2]: https://github.com/suxarik/swap-master/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/suxarik/swap-master/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/suxarik/swap-master/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/suxarik/swap-master/compare/v0.8.0...v0.9.0
