@@ -7,6 +7,7 @@ import "fmt"
 // Strings and capabilities that differ per operating system.
 const (
 	osName          = "macOS"
+	rescanMinSec    = 45 // shortest pause, in seconds, between background refreshes of the process list
 	canCleanSwap    = false
 	labelWired      = "wired"
 	labelCompressed = "compressed"

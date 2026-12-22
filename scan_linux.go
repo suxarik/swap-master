@@ -6,7 +6,7 @@ import "time"
 
 // The Linux backend is the OS-independent code in procfs.go pointed at the real /proc and /sys.
 
-func collectProcs(root bool, emit func(scanEvent)) error {
+func collectProcs(root bool, _ scanOpts, emit func(scanEvent)) error {
 	res, err := collectProcsFS(realFS, root)
 	if err != nil {
 		return err

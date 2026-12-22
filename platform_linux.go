@@ -7,6 +7,7 @@ import "fmt"
 // Strings and capabilities that differ per operating system.
 const (
 	osName          = "Linux"
+	rescanMinSec    = 5 // shortest pause, in seconds, between background refreshes of the process list
 	canCleanSwap    = true
 	labelWired      = "kernel"
 	labelCompressed = "zram"

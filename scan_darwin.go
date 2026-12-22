@@ -24,7 +24,7 @@ var psRe = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(.*)$`)
 // finishes so the UI can show results at once. footprint is the only per-process
 // source of swapped bytes on macOS. Without root only the current user's processes
 // can be measured.
-func collectProcs(root bool, emit func(scanEvent)) error {
+func collectProcs(root bool, o scanOpts, emit func(scanEvent)) error {
 	out, err := exec.Command("ps", "-axo", "pid=,ppid=,user=,rss=,comm=").Output()
 	if err != nil {
 		return fmt.Errorf("ps: %w", err)
@@ -62,9 +62,21 @@ func collectProcs(root bool, emit func(scanEvent)) error {
 		}
 		return cand[i].PID < cand[j].PID
 	})
+	hurry := 120 // the first `hurry` processes run at normal priority
+	if o.Light {
+		// a refresh: the known holders and the biggest processes, all at low priority
+		const topN = 10
+		var keep []Proc
+		for i, p := range cand {
+			if i < topN || o.Known[p.PID] {
+				keep = append(keep, p)
+			}
+		}
+		cand, hurry = keep, 0
+	}
 	emit(scanEvent{Total: len(cand), Skipped: skipped})
 
-	const batchSize, hurry = 8, 120 // the first `hurry` processes run at normal priority
+	const batchSize = 8
 	type batch struct {
 		procs []Proc
 		nice  bool

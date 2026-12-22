@@ -91,6 +91,7 @@ swap-master --once -n 30 # plain report, no TUI
 swap-master --once --tree   # parent/child tree report
 swap-master --once --apps   # grouped by application
 swap-master --interval 5s   # sample CPU/RAM/IO less often
+swap-master --rescan 2m     # refresh the process list every 2 minutes (--no-rescan: only on r)
 swap-master --version
 ```
 
@@ -108,7 +109,7 @@ has recipes for the common questions.
 | `s` | cycle sort | `enter` | details / expand group / open tile |
 | `/` then `n` `N` | search, next, previous | `tab` | focus the dashboard tiles |
 | `f` | filter the list | `1`-`5` or click | open a tile screen |
-| `space` | select row | `r` | refresh now |
+| `space` | select row | `r` | full refresh now |
 | `c` `a` `u` | select subtree / all / none | `?` | full help |
 | `esc` | go back, clear | `q` | quit |
 

@@ -9,6 +9,7 @@ import "fmt"
 
 const (
 	osName          = "this OS"
+	rescanMinSec    = 30 // shortest pause, in seconds, between background refreshes of the process list
 	canCleanSwap    = false
 	labelWired      = "wired"
 	labelCompressed = "compressed"
@@ -31,7 +32,7 @@ var systemPrefixes = []string{}
 
 func rootNotice(s Snapshot) string { return "" }
 
-func collectProcs(root bool, emit func(scanEvent)) error {
+func collectProcs(root bool, _ scanOpts, emit func(scanEvent)) error {
 	return fmt.Errorf("unsupported operating system: swap-master supports macOS and Linux")
 }
 func readSwapUsage() SwapUsage              { return SwapUsage{} }
