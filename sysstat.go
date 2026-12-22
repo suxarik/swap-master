@@ -6,11 +6,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Sys is a snapshot of live system load, used to judge real memory pressure.
 type Sys struct {
 	OK                       bool
+	At                       time.Time
 	CPUUser, CPUSys, CPUIdle float64 // percent
 	Load1                    float64
 	Cores                    int
@@ -104,6 +106,7 @@ func sampleSys() Sys {
 	}
 	s.Swap = readSwapUsage()
 	s.OK = true
+	s.At = time.Now()
 	return s
 }
 
