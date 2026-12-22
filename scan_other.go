@@ -31,8 +31,8 @@ var systemPrefixes = []string{}
 
 func rootNotice(s Snapshot) string { return "" }
 
-func collectProcs(root bool) (procResult, error) {
-	return procResult{}, fmt.Errorf("unsupported operating system: swap-master supports macOS and Linux")
+func collectProcs(root bool, emit func(scanEvent)) error {
+	return fmt.Errorf("unsupported operating system: swap-master supports macOS and Linux")
 }
 func readSwapUsage() SwapUsage              { return SwapUsage{} }
 func readSwapFiles() []SwapFile             { return nil }

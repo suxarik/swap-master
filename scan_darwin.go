@@ -19,16 +19,17 @@ import (
 
 var psRe = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(.*)$`)
 
-// collectProcs lists processes with ps and measures swap with footprint, which is
-// the only per-process source of swapped bytes on macOS. Without root only the
-// current user's processes can be measured.
-func collectProcs(root bool) (procResult, error) {
-	var res procResult
+// collectProcs lists processes with ps (instant), then measures swap with footprint,
+// biggest resident processes first and in batches, streaming each batch as it
+// finishes so the UI can show results at once. footprint is the only per-process
+// source of swapped bytes on macOS. Without root only the current user's processes
+// can be measured.
+func collectProcs(root bool, emit func(scanEvent)) error {
 	out, err := exec.Command("ps", "-axo", "pid=,ppid=,user=,rss=,comm=").Output()
 	if err != nil {
-		return res, fmt.Errorf("ps: %w", err)
+		return fmt.Errorf("ps: %w", err)
 	}
-	base := map[int]*Proc{}
+	all := map[int]Proc{}
 	for _, line := range strings.Split(string(out), "\n") {
 		m := psRe.FindStringSubmatch(line)
 		if m == nil {
@@ -37,54 +38,89 @@ func collectProcs(root bool) (procResult, error) {
 		pid, _ := strconv.Atoi(m[1])
 		ppid, _ := strconv.Atoi(m[2])
 		rss, _ := strconv.ParseInt(m[4], 10, 64)
-		base[pid] = &Proc{PID: pid, PPID: ppid, User: m[3], RSS: rss * 1024, Path: m[5], Name: filepath.Base(m[5]), App: appOf(m[5])}
+		all[pid] = Proc{PID: pid, PPID: ppid, User: m[3], RSS: rss * 1024, Path: m[5], Name: filepath.Base(m[5]), App: appOf(m[5])}
 	}
-	res.Total = len(base)
-	res.All = make(map[int]Proc, len(base))
+	emit(scanEvent{All: all})
 
-	var fps []fpProc
-	if root {
-		fps, err = footprintAll()
-		if err != nil {
-			return res, err
-		}
-	} else {
-		me := ""
-		if u, e := user.Current(); e == nil {
-			me = u.Username
-		}
-		var pids []int
-		for pid, p := range base {
-			if p.User == me {
-				pids = append(pids, pid)
-			} else {
-				res.Skipped++
-			}
-		}
-		fps = footprintPIDs(pids)
+	me := ""
+	if u, e := user.Current(); e == nil {
+		me = u.Username
 	}
+	var cand []Proc
+	skipped := 0
+	for _, p := range all {
+		if root || p.User == me {
+			cand = append(cand, p)
+		} else {
+			skipped++
+		}
+	}
+	// the biggest processes are the likeliest swap holders: measure them first
+	sort.Slice(cand, func(i, j int) bool {
+		if cand[i].RSS != cand[j].RSS {
+			return cand[i].RSS > cand[j].RSS
+		}
+		return cand[i].PID < cand[j].PID
+	})
+	emit(scanEvent{Total: len(cand), Skipped: skipped})
 
-	for _, fp := range fps {
-		p, ok := base[fp.PID]
-		if !ok {
-			continue
-		}
-		p.Footprint = fp.Footprint
-		for name, c := range fp.Categories {
-			p.Swapped += c.Swapped
-			if c.Swapped > 0 {
-				p.Cats = append(p.Cats, Cat{name, c.Swapped})
+	const batchSize, hurry = 8, 120 // the first `hurry` processes run at normal priority
+	type batch struct {
+		procs []Proc
+		nice  bool
+	}
+	jobs := make(chan batch)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	done := 0
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for b := range jobs {
+				pids := make([]int, len(b.procs))
+				for i, p := range b.procs {
+					pids[i] = p.PID
+				}
+				res := measureBatch(pids, b.nice)
+				byPID := map[int]fpProc{}
+				for _, fp := range res {
+					byPID[fp.PID] = fp
+				}
+				var measured []Proc
+				for _, p := range b.procs {
+					fp, ok := byPID[p.PID]
+					if !ok {
+						continue // exited, or not readable
+					}
+					p.Footprint = fp.Footprint
+					for name, c := range fp.Categories {
+						p.Swapped += c.Swapped
+						if c.Swapped > 0 {
+							p.Cats = append(p.Cats, Cat{name, c.Swapped})
+						}
+					}
+					sort.Slice(p.Cats, func(i, j int) bool { return p.Cats[i].Swapped > p.Cats[j].Swapped })
+					measured = append(measured, p)
+				}
+				mu.Lock()
+				done += len(b.procs)
+				d := done
+				emit(scanEvent{Measured: measured, Done: d})
+				mu.Unlock()
 			}
-		}
-		sort.Slice(p.Cats, func(i, j int) bool { return p.Cats[i].Swapped > p.Cats[j].Swapped })
-		if p.Swapped > 0 {
-			res.Procs = append(res.Procs, *p)
-		}
+		}()
 	}
-	for pid, p := range base {
-		res.All[pid] = *p
+	for i := 0; i < len(cand); i += batchSize {
+		end := i + batchSize
+		if end > len(cand) {
+			end = len(cand)
+		}
+		jobs <- batch{procs: cand[i:end], nice: i >= hurry}
 	}
-	return res, nil
+	close(jobs)
+	wg.Wait()
+	return nil
 }
 
 type fpProc struct {
@@ -99,7 +135,10 @@ type fpDoc struct {
 	Processes []fpProc `json:"processes"`
 }
 
-func runFootprint(args ...string) ([]fpProc, error) {
+// runFootprint runs footprint once and returns what it measured. It exits non-zero when a
+// process vanishes or is denied; the JSON it wrote is still usable. nice lowers the priority
+// of work that is not urgent, so a full scan does not slow down the machine it inspects.
+func runFootprint(nice bool, args ...string) ([]fpProc, error) {
 	f, err := os.CreateTemp("", "swap-master-*.json")
 	if err != nil {
 		return nil, err
@@ -107,9 +146,12 @@ func runFootprint(args ...string) ([]fpProc, error) {
 	name := f.Name()
 	f.Close()
 	defer os.Remove(name)
-	// footprint exits non-zero when some processes vanish or are denied; the JSON is still usable.
-	// run at low priority (nice 10): a full scan is a burst of work and should not slow the machine you are inspecting
-	_ = exec.Command("/usr/bin/nice", append([]string{"-n", "10", "footprint"}, append(args, "-j", name)...)...).Run()
+	args = append(args, "-j", name)
+	cmd := exec.Command("footprint", args...)
+	if nice {
+		cmd = exec.Command("/usr/bin/nice", append([]string{"-n", "10", "footprint"}, args...)...)
+	}
+	_ = cmd.Run()
 	b, err := os.ReadFile(name)
 	if err != nil || len(b) == 0 {
 		return nil, fmt.Errorf("footprint produced no data")
@@ -121,35 +163,23 @@ func runFootprint(args ...string) ([]fpProc, error) {
 	return d.Processes, nil
 }
 
-func footprintAll() ([]fpProc, error) { return runFootprint("-a") }
-
-func footprintPIDs(pids []int) []fpProc {
-	var (
-		mu  sync.Mutex
-		out []fpProc
-		wg  sync.WaitGroup
-		ch  = make(chan int)
-	)
-	for w := 0; w < 4; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for pid := range ch {
-				ps, err := runFootprint("-p", strconv.Itoa(pid))
-				if err != nil {
-					continue
-				}
-				mu.Lock()
-				out = append(out, ps...)
-				mu.Unlock()
-			}
-		}()
-	}
+// measureBatch measures several processes in one footprint call (cheaper in wall time than one
+// call each); if that call yields nothing, for instance because one PID vanished, it falls back
+// to measuring them one by one.
+func measureBatch(pids []int, nice bool) []fpProc {
+	args := make([]string, 0, 2*len(pids))
 	for _, p := range pids {
-		ch <- p
+		args = append(args, "-p", strconv.Itoa(p))
 	}
-	close(ch)
-	wg.Wait()
+	if res, err := runFootprint(nice, args...); err == nil && len(res) > 0 {
+		return res
+	}
+	var out []fpProc
+	for _, p := range pids {
+		if res, err := runFootprint(nice, "-p", strconv.Itoa(p)); err == nil {
+			out = append(out, res...)
+		}
+	}
 	return out
 }
 
@@ -221,7 +251,7 @@ func appOf(path string) string {
 
 // samplePIDData measures one process; footprint -p is cheap (about 0.1 s).
 func samplePIDData(pid int) (PSample, bool) {
-	fps, err := runFootprint("-p", strconv.Itoa(pid))
+	fps, err := runFootprint(false, "-p", strconv.Itoa(pid))
 	if err != nil || len(fps) == 0 {
 		return PSample{}, false
 	}

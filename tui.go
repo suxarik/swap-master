@@ -36,9 +36,22 @@ func (s sortKey) String() string {
 	return [...]string{"swapped", "footprint", "resident", "pid", "name"}[s]
 }
 
-type scanMsg struct {
-	snap Snapshot
-	err  error
+// A scan streams: the process table arrives at once, measurements follow in batches.
+type scanEventMsg struct {
+	ev scanEvent
+	ch <-chan scanEvent
+}
+type startScanMsg struct{}
+
+// waitScan blocks (in its own goroutine) until the next scan event and delivers it.
+func waitScan(ch <-chan scanEvent) tea.Cmd {
+	return func() tea.Msg {
+		ev, ok := <-ch
+		if !ok {
+			return scanEventMsg{ev: scanEvent{Final: true}, ch: ch}
+		}
+		return scanEventMsg{ev: ev, ch: ch}
+	}
 }
 
 // liveInterval is the pause between live samples; each sample itself takes about a second.
@@ -93,7 +106,12 @@ type model struct {
 	searchFrom int
 	detail     bool
 	cmdline    string
-	loading    bool
+	loading    bool // a scan is running
+	scanning   bool
+	scanCh     <-chan scanEvent
+	acc        *scanAcc
+	scanDone   int
+	scanTotal  int
 	status     string
 	statusBad  bool
 	conf       *confirm
@@ -104,15 +122,22 @@ func newModel() model {
 	return model{tile: -1, pidHist: map[int][]PSample{}, pidName: map[int]string{}, sel: map[int]bool{}, closed: map[string]bool{}, open: map[string]bool{}, mode: modeTree, loading: true, w: 100, h: 30}
 }
 
-func rescan() tea.Cmd {
-	return func() tea.Msg {
-		s, err := scan()
-		debug.FreeOSMemory() // a scan allocates a lot of short-lived data; give it back
-		return scanMsg{s, err}
+// beginScan starts a scan unless one is already running. The list that is on screen
+// stays visible: its values are kept (marked pending) until the new ones arrive.
+func (m *model) beginScan() tea.Cmd {
+	if m.scanning {
+		return nil
 	}
+	m.scanning, m.loading = true, true
+	m.scanDone, m.scanTotal = 0, 0
+	m.acc = newAcc(m.snap.Procs)
+	m.scanCh = startScan()
+	return waitScan(m.scanCh)
 }
 
-func (m model) Init() tea.Cmd { return tea.Batch(rescan(), sampleCmd()) }
+func (m model) Init() tea.Cmd {
+	return tea.Batch(func() tea.Msg { return startScanMsg{} }, sampleCmd())
+}
 
 // rows returns the display rows for the current mode, filter and sort.
 func (m model) rows() []Row {
@@ -123,36 +148,50 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
-	case scanMsg:
-		m.loading = false
-		if msg.err != nil {
-			m.status, m.statusBad = msg.err.Error(), true
-		} else {
-			m.snap = msg.snap
-			for _, p := range m.snap.Procs {
-				m.recordPID(p.PID, p.Name, PSample{At: m.snap.At, Swapped: p.Swapped, Footprint: p.Footprint, RSS: p.RSS})
-			}
-			// drop selections of processes that are gone
-			alive := map[int]bool{}
-			for _, p := range m.snap.Procs {
-				alive[p.PID] = true
-			}
-			for pid := range m.sel {
-				if !alive[pid] {
-					delete(m.sel, pid)
-				}
+	case startScanMsg:
+		cmd := m.beginScan()
+		return m, cmd
+	case scanEventMsg:
+		if msg.ch != m.scanCh || m.acc == nil {
+			return m, nil // an old scan
+		}
+		ev := msg.ev
+		m.acc.apply(ev)
+		m.scanDone, m.scanTotal = m.acc.done, m.acc.total
+		if ev.Err != nil {
+			m.status, m.statusBad = ev.Err.Error(), true
+		}
+		if !ev.Final {
+			m.snap = m.acc.snapshot(false) // draw what we know right now
+			m.clamp()
+			return m, waitScan(msg.ch)
+		}
+		m.scanning, m.loading = false, false
+		m.snap = m.acc.snapshot(true)
+		for _, p := range m.snap.Procs {
+			m.recordPID(p.PID, p.Name, PSample{At: m.snap.At, Swapped: p.Swapped, Footprint: p.Footprint, RSS: p.RSS})
+		}
+		alive := map[int]bool{} // drop selections of processes that are gone
+		for _, p := range m.snap.Procs {
+			alive[p.PID] = true
+		}
+		for pid := range m.sel {
+			if !alive[pid] {
+				delete(m.sel, pid)
 			}
 		}
+		m.acc = nil
+		debug.FreeOSMemory() // a scan allocates a lot of short-lived data; give it back
 		m.clamp()
 	case doneMsg:
 		m.status, m.statusBad = msg.text, msg.err != nil
 		if msg.err != nil {
 			m.status = msg.err.Error()
 		}
-		m.loading = true
 		return m, tea.Tick(1500*time.Millisecond, func(time.Time) tea.Msg { return rescanTick{} })
 	case rescanTick:
-		return m, rescan()
+		cmd := m.beginScan()
+		return m, cmd
 	case pidSampleMsg:
 		if msg.gen != m.detailGen {
 			return m, nil
@@ -538,8 +577,7 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "r":
-		m.loading = true
-		return m, rescan()
+		cmd = m.beginScan()
 	case "S":
 		if !canCleanSwap {
 			m.status, m.statusBad = osName+" cannot empty swap: kill or quit the processes that hold it (x / X)", true
@@ -718,6 +756,9 @@ func (m model) View() string {
 		if r.Proc != nil {
 			pid, usr, fp, path = fmt.Sprint(r.Proc.PID), trunc(r.Proc.User, 10), human(r.Proc.Footprint), r.Proc.Path
 			own = human(r.Own)
+			if r.Proc.Pending {
+				own = "…" // not measured yet in this scan
+			}
 			if r.Ghost {
 				own = "-"
 			}
@@ -932,7 +973,13 @@ func (m model) headerView() string {
 	for _, p := range s.Procs {
 		tot += p.Swapped
 	}
-	out = append(out, sDim.Render(trunc(fmt.Sprintf("%d processes hold %s swapped out or compressed in RAM (swap files hold part of it)", len(s.Procs), human(tot)), m.w)))
+	if m.loading && m.scanTotal > 0 {
+		out = append(out, sWarn.Render(trunc(fmt.Sprintf("measuring swap: %d of %d processes, biggest first. The list is usable meanwhile; \"…\" means not measured yet.", m.scanDone, m.scanTotal), m.w)))
+	} else if m.loading {
+		out = append(out, sWarn.Render("listing processes…"))
+	} else {
+		out = append(out, sDim.Render(trunc(fmt.Sprintf("%d processes hold %s swapped out or compressed in RAM (swap files hold part of it)", len(s.Procs), human(tot)), m.w)))
+	}
 	if !s.Root && s.Total > 0 {
 		out = append(out, sWarn.Render(trunc(rootNotice(s), m.w)))
 	}
