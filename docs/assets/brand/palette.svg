@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="230" viewBox="0 0 1000 230"><rect width="1000" height="230" rx="14" fill="#0d1117"/>
+<rect x="28" y="28" width="168" height="48" rx="10" fill="#00afff"/>
+<text x="28" y="96" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="16" font-weight="700" fill="#c9d1d9">cyan #00afff</text>
+<text x="28" y="114" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="12" fill="#8b949e">key chips, headings, reads</text>
+<rect x="220" y="28" width="168" height="48" rx="10" fill="#ff87d7"/>
+<text x="220" y="96" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="16" font-weight="700" fill="#c9d1d9">pink #ff87d7</text>
+<text x="220" y="114" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="12" fill="#8b949e">app title, selected</text>
+<rect x="412" y="28" width="168" height="48" rx="10" fill="#00d787"/>
+<text x="412" y="96" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="16" font-weight="700" fill="#c9d1d9">green #00d787</text>
+<text x="412" y="114" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="12" fill="#8b949e">OK, LOW pressure, CPU</text>
+<rect x="604" y="28" width="168" height="48" rx="10" fill="#ffaf00"/>
+<text x="604" y="96" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="16" font-weight="700" fill="#c9d1d9">orange #ffaf00</text>
+<text x="604" y="114" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="12" fill="#8b949e">warnings, MEDIUM, swap</text>
+<rect x="796" y="28" width="168" height="48" rx="10" fill="#ff0000"/>
+<text x="796" y="96" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="16" font-weight="700" fill="#c9d1d9">red #ff0000</text>
+<text x="796" y="114" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="12" fill="#8b949e">critical, HIGH pressure</text>
+<rect x="28" y="128" width="168" height="48" rx="10" fill="#5fafff"/>
+<text x="28" y="196" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="16" font-weight="700" fill="#c9d1d9">blue #5fafff</text>
+<text x="28" y="214" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="12" fill="#8b949e">app memory, charts</text>
+<rect x="220" y="128" width="168" height="48" rx="10" fill="#ff5f5f"/>
+<text x="220" y="196" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="16" font-weight="700" fill="#c9d1d9">coral #ff5f5f</text>
+<text x="220" y="214" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="12" fill="#8b949e">wired / kernel, swap out</text>
+<rect x="412" y="128" width="168" height="48" rx="10" fill="#d787ff"/>
+<text x="412" y="196" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="16" font-weight="700" fill="#c9d1d9">purple #d787ff</text>
+<text x="412" y="214" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="12" fill="#8b949e">compressed / zram</text>
+<rect x="604" y="128" width="168" height="48" rx="10" fill="#87af87"/>
+<text x="604" y="196" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="16" font-weight="700" fill="#c9d1d9">sage #87af87</text>
+<text x="604" y="214" font-family="'MesloLGM Nerd Font Mono','MesloLGS Nerd Font Mono',Menlo,'SF Mono','DejaVu Sans Mono',monospace" font-size="12" fill="#8b949e">file cache</text>
+</svg>

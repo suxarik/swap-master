@@ -8,25 +8,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-var (
-	reCPU   = regexp.MustCompile(`CPU usage: ([0-9.]+)% user, ([0-9.]+)% sys, ([0-9.]+)% idle`)
-	reLoad  = regexp.MustCompile(`Load Avg: ([0-9.]+),`)
-	reMem   = regexp.MustCompile(`PhysMem: ([0-9.]+)([MG]) used \(([0-9.]+)([MG]) wired, ([0-9.]+)([MG]) compressor\), ([0-9.]+)([MG]) unused`)
-	reSwapV = regexp.MustCompile(`(\d+)\(\d+\) swapins, (\d+)\(\d+\) swapouts`)
-	reDisk  = regexp.MustCompile(`Disks: (\d+)/\S+ read, (\d+)/\S+ written`)
-	reFree  = regexp.MustCompile(`free percentage: (\d+)%`)
-)
-
-func unit(v, u string) int64 {
-	f, _ := strconv.ParseFloat(v, 64)
-	if u == "G" {
-		return int64(f * (1 << 30))
-	}
-	return int64(f * (1 << 20))
-}
+// Why not `top`? `top -l 2` costs about 0.6 s of CPU per sample (it walks every process),
+// which at one sample every 3 s was a fifth of a core. iostat, ioreg and vm_stat together cost
+// under 0.05 s, so the live dashboard stays light.
 
 func atoi64(s string) int64 { n, _ := strconv.ParseInt(s, 10, 64); return n }
 
@@ -68,68 +56,119 @@ func vmBreakdown(out string) (app, wired, compressed, cached, free int64, ok boo
 	return app, wired, compressed, cached, free, true
 }
 
-// sampleSys measures the system for about one second.
-// `top -l 2` gives a real CPU interval plus cumulative disk-operation and
-// swap-page counters, whose difference between the two samples is the rate.
+var (
+	reSwapins  = regexp.MustCompile(`Swapins:\s+(\d+)`)
+	reSwapouts = regexp.MustCompile(`Swapouts:\s+(\d+)`)
+	reOpsRead  = regexp.MustCompile(`"Operations \(Read\)"=(\d+)`)
+	reOpsWrite = regexp.MustCompile(`"Operations \(Write\)"=(\d+)`)
+)
+
+// swapCounters returns the cumulative swap-in and swap-out page counts from vm_stat.
+func swapCounters(vmstat string) (in, out int64) {
+	if m := reSwapins.FindStringSubmatch(vmstat); m != nil {
+		in = atoi64(m[1])
+	}
+	if m := reSwapouts.FindStringSubmatch(vmstat); m != nil {
+		out = atoi64(m[1])
+	}
+	return
+}
+
+// diskOps returns cumulative read and write operation counts summed over all block storage drivers.
+func diskOps() (reads, writes int64) {
+	out, err := exec.Command("ioreg", "-r", "-c", "IOBlockStorageDriver", "-w0").Output()
+	if err != nil {
+		return
+	}
+	for _, m := range reOpsRead.FindAllStringSubmatch(string(out), -1) {
+		reads += atoi64(m[1])
+	}
+	for _, m := range reOpsWrite.FindAllStringSubmatch(string(out), -1) {
+		writes += atoi64(m[1])
+	}
+	return
+}
+
+// parseIostat reads the last line of `iostat -w 1 -c 2`: ... us sy id 1m 5m 15m.
+func parseIostat(out string) (user, sys, idle, load1 float64, ok bool) {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) < 3 {
+		return
+	}
+	f := strings.Fields(lines[len(lines)-1])
+	if len(f) < 6 {
+		return
+	}
+	n := f[len(f)-6:]
+	vals := make([]float64, 6)
+	for i, x := range n {
+		v, err := strconv.ParseFloat(x, 64)
+		if err != nil {
+			return
+		}
+		vals[i] = v
+	}
+	return vals[0], vals[1], vals[2], vals[3], true
+}
+
+var (
+	hwOnce  sync.Once
+	hwCores int
+	hwMem   int64
+)
+
+func hardware() (int, int64) {
+	hwOnce.Do(func() {
+		if o, err := exec.Command("sysctl", "-n", "hw.ncpu", "hw.memsize").Output(); err == nil {
+			if f := strings.Fields(string(o)); len(f) == 2 {
+				hwCores, _ = strconv.Atoi(f[0])
+				hwMem = atoi64(f[1])
+			}
+		}
+	})
+	return hwCores, hwMem
+}
+
+// sampleSys measures the machine for about one second (the iostat interval), using only
+// cheap tools. Counters (swap pages, disk operations) are read before and after.
 func sampleSys() Sys {
 	var s Sys
-	out, err := exec.Command("top", "-l", "2", "-s", "1", "-n", "0").Output()
+	vm1, _ := exec.Command("vm_stat").Output()
+	r1, w1 := diskOps()
+	t0 := time.Now()
+	io, err := exec.Command("iostat", "-w", "1", "-c", "2").Output()
 	if err != nil {
 		return s
 	}
-	samples := strings.Split(string(out), "Processes:")
-	if len(samples) < 3 {
+	vm2, _ := exec.Command("vm_stat").Output()
+	r2, w2 := diskOps()
+	dt := time.Since(t0).Seconds()
+	if dt < 0.1 {
+		dt = 1
+	}
+
+	s.CPUUser, s.CPUSys, s.CPUIdle, s.Load1, _ = parseIostat(string(io))
+	in1, out1 := swapCounters(string(vm1))
+	in2, out2 := swapCounters(string(vm2))
+	page := float64(os.Getpagesize())
+	s.SwapInBps = float64(in2-in1) * page / dt
+	s.SwapOutBps = float64(out2-out1) * page / dt
+	s.ReadIOPS = float64(r2-r1) / dt
+	s.WriteIOPS = float64(w2-w1) / dt
+
+	s.Cores, s.MemTotal = hardware()
+	if o, err := exec.Command("sysctl", "-n", "kern.memorystatus_vm_pressure_level", "kern.memorystatus_level").Output(); err == nil {
+		if f := strings.Fields(string(o)); len(f) == 2 {
+			s.Level, _ = strconv.Atoi(f[0])
+			s.FreePct, _ = strconv.Atoi(f[1])
+		}
+	}
+	app, wired, comp, cached, free, ok := vmBreakdown(string(vm2))
+	if !ok {
 		return s
 	}
-	a, b := samples[1], samples[2]
-
-	if m := reCPU.FindStringSubmatch(b); m != nil {
-		s.CPUUser, _ = strconv.ParseFloat(m[1], 64)
-		s.CPUSys, _ = strconv.ParseFloat(m[2], 64)
-		s.CPUIdle, _ = strconv.ParseFloat(m[3], 64)
-	}
-	if m := reLoad.FindStringSubmatch(b); m != nil {
-		s.Load1, _ = strconv.ParseFloat(m[1], 64)
-	}
-	if m := reMem.FindStringSubmatch(b); m != nil {
-		s.MemUsed = unit(m[1], m[2])
-		s.Wired = unit(m[3], m[4])
-		s.Compressor = unit(m[5], m[6])
-		s.Unused = unit(m[7], m[8])
-	}
-	pa, pb := reSwapV.FindStringSubmatch(a), reSwapV.FindStringSubmatch(b)
-	if pa != nil && pb != nil {
-		page := int64(os.Getpagesize())
-		s.SwapInBps = float64(atoi64(pb[1])-atoi64(pa[1])) * float64(page)
-		s.SwapOutBps = float64(atoi64(pb[2])-atoi64(pa[2])) * float64(page)
-	}
-	da, db := reDisk.FindStringSubmatch(a), reDisk.FindStringSubmatch(b)
-	if da != nil && db != nil {
-		s.ReadIOPS = float64(atoi64(db[1]) - atoi64(da[1]))
-		s.WriteIOPS = float64(atoi64(db[2]) - atoi64(da[2]))
-	}
-
-	if o, err := exec.Command("sysctl", "-n", "hw.ncpu", "hw.memsize", "kern.memorystatus_vm_pressure_level").Output(); err == nil {
-		f := strings.Fields(string(o))
-		if len(f) == 3 {
-			c, _ := strconv.Atoi(f[0])
-			s.Cores = c
-			s.MemTotal = atoi64(f[1])
-			l, _ := strconv.Atoi(f[2])
-			s.Level = l
-		}
-	}
-	if o, err := exec.Command("memory_pressure").Output(); err == nil {
-		if m := reFree.FindStringSubmatch(string(o)); m != nil {
-			s.FreePct, _ = strconv.Atoi(m[1])
-		}
-	}
-	if o, err := exec.Command("vm_stat").Output(); err == nil {
-		if app, wired, comp, cached, free, ok := vmBreakdown(string(o)); ok {
-			s.App, s.Wired, s.Compressor, s.Cached, s.Unused = app, wired, comp, cached, free
-			s.MemUsed = app + wired + comp // Activity Monitor's "Memory Used"
-		}
-	}
+	s.App, s.Wired, s.Compressor, s.Cached, s.Unused = app, wired, comp, cached, free
+	s.MemUsed = app + wired + comp // Activity Monitor's "Memory Used"
 	s.Swap = readSwapUsage()
 	s.OK = true
 	s.At = time.Now()
