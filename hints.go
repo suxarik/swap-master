@@ -62,7 +62,11 @@ func (m model) hintBar() string {
 	var hs []hint
 	switch {
 	case m.conf != nil:
-		hs = []hint{{key: "y", desc: "yes, do it"}, {key: "any other key", desc: "cancel", sep: true}}
+		if m.conf.worst == riskCritical {
+			hs = []hint{{key: "yes ⏎", desc: "type it to confirm", danger: true}, {key: "esc", desc: "cancel", sep: true}}
+		} else {
+			hs = []hint{{key: "y", desc: "yes, do it", danger: true}, {key: "any other key", desc: "cancel", sep: true}}
+		}
 	case m.searching:
 		hs = []hint{{key: "type", desc: "jump to match"}, {key: "enter", desc: "keep"}, {key: "esc", desc: "cancel"}}
 	case m.filtering:

@@ -8,17 +8,6 @@ import (
 	"syscall"
 )
 
-// criticalNames are processes whose death logs you out, freezes the UI or panics the machine.
-var criticalNames = map[string]bool{
-	"launchd": true, "kernel_task": true, "WindowServer": true, "loginwindow": true,
-	"Finder": true, "Dock": true, "SystemUIServer": true, "coreaudiod": true,
-	"opendirectoryd": true, "securityd": true, "configd": true, "notifyd": true,
-	"distnoted": true, "cfprefsd": true, "logd": true, "powerd": true, "mds": true,
-	"fseventsd": true, "diskarbitrationd": true, "UserEventAgent": true,
-}
-
-func isCritical(p Proc) bool { return p.PID <= 1 || criticalNames[p.Name] }
-
 // signalProc sends sig to pid and describes the outcome.
 func signalProc(pid int, sig syscall.Signal) error {
 	if pid <= 1 || pid == os.Getpid() {
