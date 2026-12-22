@@ -159,7 +159,7 @@ func (m *model) clamp() {
 }
 
 func (m model) visible() int {
-	v := m.h - 11
+	v := m.h - 10 - lipgloss.Height(m.hintBar())
 	if v < 3 {
 		v = 3
 	}
@@ -430,7 +430,7 @@ func (m model) View() string {
 		} else if m.status != "" {
 			out += "\n" + trunc(m.status, m.w)
 		}
-		return out
+		return out + "\n\n" + m.hintBar()
 	}
 
 	hdr := fmt.Sprintf("  %7s %-10s %10s %10s %10s  %-30s %s", "PID", "USER", "SWAPPED", "TOTAL", "FOOTPRINT", "NAME", "PATH")
@@ -513,8 +513,7 @@ func (m model) View() string {
 		b.WriteString(sOK.Render(trunc(m.status, m.w)))
 	}
 	b.WriteString("\n")
-	help := "↑↓ move  ←→ fold  t view  [ ] fold all  space/c select  enter details  s sort  / filter  x TERM  X KILL  p purge  r refresh  q quit"
-	b.WriteString(sDim.Render(trunc(help, m.w)))
+	b.WriteString(m.hintBar())
 	return b.String()
 }
 
@@ -571,7 +570,6 @@ func (m model) detailView() string {
 		b.WriteString(fmt.Sprintf("  %10s  %s\n", human(c.Swapped), c.Name))
 	}
 	b.WriteString("\n" + sDim.Render("macOS keeps swap in shared files, not per process: they live in the swapfile* files above and cannot be\nattributed to one file. Killing the process frees its pages at once; the OS shrinks the files later.") + "\n")
-	b.WriteString("\n" + sDim.Render("esc/enter back   x TERM   X KILL"))
 	return b.String()
 }
 
