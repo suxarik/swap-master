@@ -153,8 +153,9 @@ A monitoring tool should not be the thing that needs monitoring.
 | **CPU** | about **2.6%** of one core for the live dashboard, helper processes included |
 | **Disk / network** | nothing written, nothing sent |
 
-On macOS the first scan is a one-off burst of work (per-process swap is only available through `footprint`);
-it runs at low priority. How the numbers are measured, what keeps them small and where the floor is:
+On macOS the first scan is a burst of work (per-process swap is only available through `footprint`), so it
+**streams**: the list is on screen in a fraction of a second and fills in, biggest processes first, even on a
+heavily loaded machine. How the numbers are measured, what keeps them small and where the floor is:
 [docs/FOOTPRINT.md](docs/FOOTPRINT.md).
 
 ## The colors

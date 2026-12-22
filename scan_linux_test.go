@@ -11,7 +11,7 @@ import (
 // These run against the real /proc and /sys of the machine the tests run on.
 
 func TestRealProcfsSmoke(t *testing.T) {
-	res, err := collectProcs(os.Geteuid() == 0)
+	res, err := collectProcsFS(realFS, os.Geteuid() == 0)
 	if err != nil {
 		t.Fatal(err)
 	}

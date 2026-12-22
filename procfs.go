@@ -19,6 +19,14 @@ import (
 	"time"
 )
 
+// procResult is what collectProcsFS returns: everything read in one go.
+type procResult struct {
+	Procs   []Proc       // only processes with swapped memory > 0
+	All     map[int]Proc // every process seen
+	Total   int
+	Skipped int // processes with swap but no readable per-mapping breakdown
+}
+
 type fsRoots struct{ proc, sys string }
 
 var realFS = fsRoots{"/proc", "/sys"}

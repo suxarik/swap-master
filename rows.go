@@ -34,6 +34,9 @@ type Row struct {
 }
 
 func metric(p Proc, k sortKey) int64 {
+	if k == sortSwap && p.Pending && p.Swapped == 0 {
+		return p.RSS / 16 // not measured yet: order by size until the real number arrives
+	}
 	switch k {
 	case sortFootprint:
 		return p.Footprint
@@ -54,7 +57,10 @@ func less(k sortKey, nameA, nameB string, pidA, pidB int, mA, mB int64) bool {
 	case sortName:
 		return strings.ToLower(nameA) < strings.ToLower(nameB)
 	}
-	return mA > mB
+	if mA != mB {
+		return mA > mB
+	}
+	return pidA < pidB // deterministic, so equal rows never flicker between frames
 }
 
 // buildRows turns a snapshot into display rows for the chosen mode.
