@@ -67,6 +67,8 @@ type model struct {
 	sel        map[int]bool
 	sortBy     sortKey
 	mode       viewMode
+	flZoom     []int           // path of the block the flame view is zoomed into
+	flSel      []int           // path of the selected block, relative to the zoom
 	closed     map[string]bool // collapsed tree nodes
 	open       map[string]bool // expanded app groups
 	filter     string
@@ -174,6 +176,9 @@ func (m model) visible() int {
 }
 
 func (m model) targets() []Proc {
+	if m.mode == modeFlame {
+		return (&m).flameTargets()
+	}
 	if len(m.sel) > 0 {
 		var out []Proc
 		for _, p := range m.snap.Procs {
@@ -298,6 +303,10 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if m.mode == modeFlame && m.flameKey(s) {
+		return m, nil
+	}
+
 	switch s {
 	case "ctrl+c", "q":
 		if m.detail {
@@ -338,7 +347,8 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "t":
-		m.mode = (m.mode + 1) % 3
+		m.mode = (m.mode + 1) % 4
+		m.flSel, m.flZoom = nil, nil
 		m.cursor, m.offset = 0, 0
 	case "right", "l":
 		if rows := m.rows(); m.cursor < len(rows) {
@@ -488,6 +498,20 @@ func (m model) View() string {
 			out += "\n" + trunc(m.status, m.w)
 		}
 		return out + "\n\n" + m.hintBar()
+	}
+
+	if m.mode == modeFlame {
+		b.WriteString(m.flameView())
+		if m.conf != nil {
+			b.WriteString(m.confirmView() + "\n")
+		} else if m.status != "" {
+			st := sOK
+			if m.statusBad {
+				st = sBad
+			}
+			b.WriteString(st.Render(trunc(m.status, m.w)) + "\n")
+		}
+		return b.String() + "\n" + m.hintBar()
 	}
 
 	hdr := fmt.Sprintf("  %7s %-10s %10s %10s %10s  %-30s %s", "PID", "USER", "SWAPPED", "TOTAL", "FOOTPRINT", "NAME", "PATH")
