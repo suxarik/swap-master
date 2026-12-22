@@ -14,11 +14,18 @@ Views (`t` cycles): **tree** (htop-style parent/child, the default), **by app** 
 by .app bundle, collapsed to one line per app) and **flat**. In tree and app views the TOTAL column
 is the swap of a row plus everything under it.
 
+Header: live CPU, load, RAM (wired / compressed / free), swap, swap in/out rate and disk IOPS, with a
+LOW / MEDIUM / HIGH **pressure** verdict. Used swap alone is not pressure: the verdict weighs the kernel's
+own pressure level, active swap traffic, how full swap is, free memory, compressor size and load.
+
 Keys: ↑↓ move · ←→ collapse/expand (← on a leaf jumps to its parent) · `[` `]` collapse/expand all ·
 t view · space select row · c select whole subtree/group · a all · u none · enter details
-(or expand an app group) · s sort · / filter · x SIGTERM · X SIGKILL · p `purge` · r refresh · q quit.
+(or expand an app group) · s sort · / search (n / N next / prev match) · f filter · x SIGTERM · X SIGKILL · p `purge` · r refresh · q quit.
 With nothing selected, x/X act on the row under the cursor (on an app group: every process in it).
-Every destructive action asks y/n.
+Every destructive action asks for confirmation. System processes get a warning box listing what you are
+about to kill and why it matters: **important** ones (Finder, Dock, anything root-owned or under /System,
+or the terminal running swap-master) need `y`; **critical** ones (launchd, WindowServer, loginwindow,
+kernel_task ...) need you to type `yes`.
 
 ## How it works
 - Per-process numbers come from `footprint` (the "swapped" column = swapped out **or**
@@ -34,5 +41,4 @@ There is no switch that empties swap, and the swap files cannot be deleted by ha
 - **p** runs `purge` (drops the disk cache, needs root). It frees RAM but does not empty swap.
 - Rebooting or quitting heavy apps (browsers, JVMs, Electron helpers) is the reliable fix.
 
-Processes like launchd, WindowServer, Finder, Dock are shown in orange; killing them can log
-you out or crash the machine.
+Dangerous processes are coloured red (critical) and orange (important) in the table.

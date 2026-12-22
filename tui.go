@@ -54,6 +54,9 @@ type doneMsg struct {
 type confirm struct {
 	action string // "term", "kill", "purge"
 	procs  []Proc
+	worst  int       // highest risk among procs
+	flags  []flagged // processes that are risky to kill, most dangerous first
+	typed  string    // what the user has typed (critical kills need "yes")
 }
 
 type model struct {
@@ -222,9 +225,31 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	s := k.String()
 
 	if m.conf != nil {
+		c := m.conf
+		if c.worst == riskCritical { // dangerous: must type "yes"
+			switch s {
+			case "enter":
+				m.conf = nil
+				if strings.EqualFold(strings.TrimSpace(c.typed), "yes") {
+					return m, runConfirmed(c)
+				}
+				m.status, m.statusBad = "cancelled: type yes to confirm a critical kill", false
+			case "esc", "ctrl+c":
+				m.conf = nil
+				m.status, m.statusBad = "cancelled", false
+			case "backspace":
+				if r := []rune(c.typed); len(r) > 0 {
+					c.typed = string(r[:len(r)-1])
+				}
+			default:
+				if len(k.Runes) > 0 {
+					c.typed += string(k.Runes)
+				}
+			}
+			return m, nil
+		}
 		switch s {
 		case "y", "Y":
-			c := m.conf
 			m.conf = nil
 			return m, runConfirmed(c)
 		default:
@@ -383,6 +408,7 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if len(c.procs) == 0 {
 				return m, nil
 			}
+			c.worst, c.flags = assessTargets(c.procs, selfChain(m.snap))
 		}
 		m.conf = c
 	}
@@ -477,7 +503,16 @@ func (m model) View() string {
 
 	rows := m.rows()
 	vis := m.visible()
-	if m.loading && len(rows) == 0 {
+	chain := selfChain(m.snap)
+	if m.conf != nil { // the confirmation replaces the table so it cannot be missed
+		box := m.confirmView()
+		b.WriteString(box + "\n")
+		for n := lipgloss.Height(box); n < vis; n++ {
+			b.WriteString("\n")
+		}
+		rows = nil
+	}
+	if m.loading && len(rows) == 0 && m.conf == nil {
 		b.WriteString(sDim.Render("scanning processes…") + "\n")
 	}
 	pathW := m.w - 2 - 7 - 1 - 10 - 1 - 10 - 1 - 10 - 1 - 10 - 2 - 30 - 1
@@ -529,7 +564,9 @@ func (m model) View() string {
 			line = sMatch.Render(line)
 		case r.Ghost:
 			line = sDim.Render(line)
-		case r.Proc != nil && isCritical(*r.Proc):
+		case r.Proc != nil && riskOf(*r.Proc, chain).Level == riskCritical:
+			line = sBad.Render(line)
+		case r.Proc != nil && riskOf(*r.Proc, chain).Level == riskImportant:
 			line = sWarn.Render(line)
 		}
 		b.WriteString(line + "\n")
@@ -541,7 +578,6 @@ func (m model) View() string {
 	b.WriteString("\n")
 	switch {
 	case m.conf != nil:
-		b.WriteString(m.confirmView())
 	case m.searching || m.search != "":
 		b.WriteString(m.searchLine())
 	case m.statusBad && m.status != "":
@@ -558,26 +594,61 @@ func (m model) View() string {
 
 func (m model) confirmView() string {
 	c := m.conf
+	w := m.w - 4
+	if w < 40 {
+		w = 40
+	}
 	if c.action == "purge" {
-		return sWarn.Render("Run `purge` (drops disk cache; does NOT empty swap; needs root)?  y / n")
+		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("214")).Padding(0, 1).Width(w).
+			Render(sWarn.Render("Run `purge`?") + "\nDrops the disk cache. It does NOT empty swap, and needs root.\n" + sDim.Render("y to confirm, any other key cancels"))
 	}
-	var names []string
+
 	var sz int64
-	crit := false
+	var names []string
 	for _, p := range c.procs {
-		names = append(names, fmt.Sprintf("%s[%d]", p.Name, p.PID))
 		sz += p.Swapped
-		crit = crit || isCritical(p)
+		names = append(names, fmt.Sprintf("%s[%d]", p.Name, p.PID))
 	}
-	sig := "SIGTERM"
+	sig := "SIGTERM (asks the process to quit)"
 	if c.action == "kill" {
-		sig = "SIGKILL (no cleanup, unsaved data is lost)"
+		sig = "SIGKILL (cannot be caught: unsaved work is lost)"
 	}
-	msg := fmt.Sprintf("Send %s to %d process(es) holding %s: %s ?  y / n", sig, len(c.procs), human(sz), trunc(strings.Join(names, ", "), 60))
-	if crit {
-		msg = "⚠ INCLUDES SYSTEM-CRITICAL PROCESS (may log you out or crash the Mac). " + msg
+
+	border, head := lipgloss.Color("240"), ""
+	switch c.worst {
+	case riskCritical:
+		border, head = lipgloss.Color("196"), sBad.Render("⚠  CRITICAL SYSTEM PROCESS: this can log you out, freeze the screen or crash the Mac")
+	case riskImportant:
+		border, head = lipgloss.Color("214"), sWarn.Render("⚠  Important system process: killing it will disrupt your session")
 	}
-	return sBad.Render(trunc(msg, m.w*2))
+
+	var lines []string
+	if head != "" {
+		lines = append(lines, head, "")
+	}
+	lines = append(lines, fmt.Sprintf("Send %s to %d process(es), up to %s of swap:", sig, len(c.procs), human(sz)),
+		sDim.Render(trunc(strings.Join(names, ", "), w*2-4)))
+	if len(c.flags) > 0 {
+		lines = append(lines, "")
+		for i, f := range c.flags {
+			if i == 4 {
+				lines = append(lines, sDim.Render(fmt.Sprintf("  … and %d more flagged", len(c.flags)-4)))
+				break
+			}
+			st := sWarn
+			if f.R.Level == riskCritical {
+				st = sBad
+			}
+			lines = append(lines, st.Render(fmt.Sprintf("  %s[%d]", f.P.Name, f.P.PID))+sDim.Render(" — "+f.R.Reason))
+		}
+	}
+	lines = append(lines, "")
+	if c.worst == riskCritical {
+		lines = append(lines, sBad.Render("Type yes and press enter to continue (esc cancels): ")+c.typed+"▏")
+	} else {
+		lines = append(lines, sDim.Render("y to confirm, any other key cancels"))
+	}
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).Padding(0, 1).Width(w).Render(strings.Join(lines, "\n"))
 }
 
 func (m model) detailView() string {
@@ -598,8 +669,12 @@ func (m model) detailView() string {
 	kv("swapped", human(p.Swapped)+" (swapped out or held in the memory compressor)")
 	kv("footprint", human(p.Footprint))
 	kv("resident", human(p.RSS))
-	if isCritical(p) {
-		b.WriteString("\n" + sBad.Render("system-critical process: killing it can log you out or crash the Mac") + "\n")
+	if r := riskOf(p, selfChain(m.snap)); r.Level > riskNormal {
+		st, tag := sWarn, "IMPORTANT"
+		if r.Level == riskCritical {
+			st, tag = sBad, "CRITICAL"
+		}
+		b.WriteString("\n" + st.Render("⚠ "+tag+": "+r.Reason) + "\n")
 	}
 	b.WriteString("\n" + sHead.Render("where the swapped memory comes from") + "\n")
 	for i, c := range p.Cats {
