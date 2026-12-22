@@ -38,6 +38,13 @@ type scanMsg struct {
 	snap Snapshot
 	err  error
 }
+type sysMsg struct{ sys Sys }
+type sysTick struct{}
+
+func sampleCmd() tea.Cmd {
+	return func() tea.Msg { return sysMsg{sampleSys()} }
+}
+
 type doneMsg struct {
 	text string
 	err  error
@@ -50,6 +57,7 @@ type confirm struct {
 
 type model struct {
 	snap      Snapshot
+	sys       Sys
 	cursor    int
 	offset    int
 	sel       map[int]bool
@@ -79,7 +87,7 @@ func rescan() tea.Cmd {
 	}
 }
 
-func (m model) Init() tea.Cmd { return rescan() }
+func (m model) Init() tea.Cmd { return tea.Batch(rescan(), sampleCmd()) }
 
 // rows returns the display rows for the current mode, filter and sort.
 func (m model) rows() []Row {
@@ -117,6 +125,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Tick(1500*time.Millisecond, func(time.Time) tea.Msg { return rescanTick{} })
 	case rescanTick:
 		return m, rescan()
+	case sysMsg:
+		m.sys = msg.sys
+		return m, tea.Tick(2*time.Second, func(time.Time) tea.Msg { return sysTick{} })
+	case sysTick:
+		return m, sampleCmd()
 	case tea.KeyMsg:
 		return m.key(msg)
 	}
@@ -146,7 +159,7 @@ func (m *model) clamp() {
 }
 
 func (m model) visible() int {
-	v := m.h - 9
+	v := m.h - 11
 	if v < 3 {
 		v = 3
 	}
@@ -408,32 +421,7 @@ func trunc(s string, n int) string {
 
 func (m model) View() string {
 	var b strings.Builder
-	s := m.snap
-
-	b.WriteString(sTitle.Render("swap-master") + sDim.Render("  macOS swap by process") + "\n")
-	frac := 0.0
-	if s.Swap.Total > 0 {
-		frac = float64(s.Swap.Used) / float64(s.Swap.Total)
-	}
-	var fsz int64
-	for _, f := range s.Files {
-		fsz += f.Size
-	}
-	b.WriteString(fmt.Sprintf("Swap %s %s of %s (%.0f%%), free %s\n", bar(frac, 24), human(s.Swap.Used), human(s.Swap.Total), frac*100, human(s.Swap.Free)))
-	dir := "-"
-	if len(s.Files) > 0 {
-		dir = s.Files[0].Path[:strings.LastIndex(s.Files[0].Path, "/")+1] + "swapfile*"
-	}
-	var tot int64
-	for _, p := range s.Procs {
-		tot += p.Swapped
-	}
-	b.WriteString(sDim.Render(fmt.Sprintf("%d swap files on disk (%s, %s)   %d processes hold %s swapped or compressed (swap files hold part of it)", len(s.Files), dir, human(fsz), len(s.Procs), human(tot))) + "\n")
-	if !s.Root && s.Total > 0 {
-		b.WriteString(sWarn.Render(fmt.Sprintf("not root: %d of %d processes (other users') cannot be inspected. Run with sudo for everything.", s.Skipped, s.Total)) + "\n")
-	} else {
-		b.WriteString("\n")
-	}
+	b.WriteString(m.headerView())
 
 	if m.detail {
 		out := b.String() + m.detailView()
@@ -597,4 +585,76 @@ func allSelected(sel map[int]bool, ps []Proc) bool {
 		}
 	}
 	return true
+}
+
+var badge = [...]lipgloss.Style{
+	lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("42")).Padding(0, 1),
+	lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("214")).Padding(0, 1),
+	lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15")).Background(lipgloss.Color("196")).Padding(0, 1),
+}
+
+func rate(bps float64) string {
+	if bps < 1 {
+		return "0 B/s"
+	}
+	return human(int64(bps)) + "/s"
+}
+
+func kfmt(v float64) string {
+	if v >= 1000 {
+		return fmt.Sprintf("%.1fk", v/1000)
+	}
+	return fmt.Sprintf("%.0f", v)
+}
+
+// headerView is the five-line dashboard: verdict, CPU/RAM, swap and I/O, swap files, notices.
+func (m model) headerView() string {
+	var b strings.Builder
+	s, y := m.snap, m.sys
+	pr := assess(y)
+
+	b.WriteString(sTitle.Render("swap-master") + "  " + badge[pr.Level].Render("PRESSURE "+pr.Label) + " " + sDim.Render(trunc(strings.Join(pr.Reasons, "; "), m.w-30)) + "\n")
+
+	if y.OK {
+		ramFrac := 0.0
+		if y.MemTotal > 0 {
+			ramFrac = float64(y.MemUsed) / float64(y.MemTotal)
+		}
+		b.WriteString(fmt.Sprintf("CPU %s %3.0f%%  load %.1f/%d    RAM %s %s of %s  %s\n",
+			bar(y.CPUBusy()/100, 12), y.CPUBusy(), y.Load1, y.Cores,
+			bar(ramFrac, 12), human(y.MemUsed), human(y.MemTotal),
+			sDim.Render(fmt.Sprintf("wired %s  compressed %s  free %d%%", human(y.Wired), human(y.Compressor), y.FreePct))))
+	} else {
+		b.WriteString(sDim.Render("CPU / RAM  measuring…") + "\n")
+	}
+
+	frac := 0.0
+	if s.Swap.Total > 0 {
+		frac = float64(s.Swap.Used) / float64(s.Swap.Total)
+	}
+	io := ""
+	if y.OK {
+		io = fmt.Sprintf("   swap in %s  out %s   disk %s IOPS (r %s / w %s)",
+			rate(y.SwapInBps), rate(y.SwapOutBps), kfmt(y.ReadIOPS+y.WriteIOPS), kfmt(y.ReadIOPS), kfmt(y.WriteIOPS))
+	}
+	b.WriteString(fmt.Sprintf("Swap %s %s of %s (%.0f%%)%s\n", bar(frac, 12), human(s.Swap.Used), human(s.Swap.Total), frac*100, io))
+
+	var fsz, tot int64
+	for _, f := range s.Files {
+		fsz += f.Size
+	}
+	for _, p := range s.Procs {
+		tot += p.Swapped
+	}
+	dir := "-"
+	if len(s.Files) > 0 {
+		dir = s.Files[0].Path[:strings.LastIndex(s.Files[0].Path, "/")+1] + "swapfile*"
+	}
+	b.WriteString(sDim.Render(trunc(fmt.Sprintf("%d swap files (%s, %s)   %d processes hold %s swapped or compressed", len(s.Files), dir, human(fsz), len(s.Procs), human(tot)), m.w)) + "\n")
+	if !s.Root && s.Total > 0 {
+		b.WriteString(sWarn.Render(trunc(fmt.Sprintf("not root: %d of %d processes (other users') cannot be inspected. Run with sudo for everything.", s.Skipped, s.Total), m.w)) + "\n")
+	} else {
+		b.WriteString("\n")
+	}
+	return b.String()
 }
