@@ -10,7 +10,7 @@ Small TUI for macOS: who holds your swap, which pid/process/path, and ways to fr
     ./swap-master --once --tree   # parent/child tree report
     ./swap-master --once --apps   # grouped by application
 
-Views (`t` cycles): **tree** (htop-style parent/child, the default), **by app** (processes grouped
+Views (`t` cycles): **flame** (see below), **tree** (htop-style parent/child, the default), **by app** (processes grouped
 by .app bundle, collapsed to one line per app) and **flat**. In tree and app views the TOTAL column
 is the swap of a row plus everything under it.
 
@@ -42,3 +42,13 @@ There is no switch that empties swap, and the swap files cannot be deleted by ha
 - Rebooting or quitting heavy apps (browsers, JVMs, Electron helpers) is the reliable fix.
 
 Dangerous processes are coloured red (critical) and orange (important) in the table.
+
+## Flame view
+`t` (tree → by app → flame → flat) opens an icicle-style flame graph of your swapped memory.
+Width is swapped bytes, drawn in four levels: all swap › application › process › memory category
+(heap, `__DATA`, stacks ...), so you can see at a glance that "Visual Studio Code = 5 GiB, mostly in
+these helpers' heaps".
+
+`↓` select / go to child · `↑` parent · `←` `→` neighbours · `enter` zoom into the block · `esc` zoom out ·
+`f` filter. `x` / `X` act on the selected block: an application kills all its processes, a process just
+itself (categories are not killable). The same risk warnings apply.
