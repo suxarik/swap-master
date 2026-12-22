@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os/exec"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,25 +32,11 @@ type pidSampleMsg struct {
 }
 type detailTick struct{ pid, gen int }
 
-// samplePID measures a single process; footprint -p is cheap (about 0.1 s).
+// samplePID measures a single process in the background (platform-specific, cheap).
 func samplePID(pid int, name string, gen int) tea.Cmd {
 	return func() tea.Msg {
-		fps, err := runFootprint("-p", strconv.Itoa(pid))
-		if err != nil || len(fps) == 0 {
-			return pidSampleMsg{pid: pid, name: name, gen: gen}
-		}
-		fp := fps[0]
-		var swapped int64
-		for _, c := range fp.Categories {
-			swapped += c.Swapped
-		}
-		var rss int64
-		if out, err := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(pid)).Output(); err == nil {
-			n, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-			rss = n * 1024
-		}
-		return pidSampleMsg{pid: pid, name: name, gen: gen, ok: true,
-			s: PSample{At: time.Now(), Swapped: swapped, Footprint: fp.Footprint, RSS: rss}}
+		s, ok := samplePIDData(pid)
+		return pidSampleMsg{pid: pid, name: name, gen: gen, ok: ok, s: s}
 	}
 }
 

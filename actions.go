@@ -3,35 +3,17 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
-	"strings"
 	"syscall"
 )
 
-// signalProc sends sig to pid and describes the outcome.
+// signalProc sends sig to pid. It refuses pid 0/1 and itself.
 func signalProc(pid int, sig syscall.Signal) error {
 	if pid <= 1 || pid == os.Getpid() {
 		return fmt.Errorf("refusing to signal pid %d", pid)
 	}
-	return syscall.Kill(pid, sig)
-}
-
-// purge drops the disk cache (`purge`). It does not empty swap, but frees
-// reclaimable memory so less new data has to be pushed out.
-func purge() (string, error) {
-	var cmd *exec.Cmd
-	if os.Geteuid() == 0 {
-		cmd = exec.Command("purge")
-	} else {
-		cmd = exec.Command("sudo", "-n", "purge")
-	}
-	out, err := cmd.CombinedOutput()
-	msg := strings.TrimSpace(string(out))
+	p, err := os.FindProcess(pid)
 	if err != nil {
-		if msg == "" {
-			msg = err.Error()
-		}
-		return msg, fmt.Errorf("purge needs root (run swap-master with sudo): %s", msg)
+		return err
 	}
-	return "disk cache purged", nil
+	return p.Signal(sig)
 }

@@ -202,6 +202,9 @@ func (m model) hintBar() string {
 			{key: "?", desc: "help", sep: true}, {key: "q", desc: "quit"},
 		}
 	}
+	if canCleanSwap && !m.help && !m.searching && !m.filtering && !m.detail && m.conf == nil && m.tile < 0 && !m.focus && m.mode != modeFlame {
+		hs = insertAfter(hs, "p", hint{key: "S", desc: "empty swap", danger: true, prio: 3})
+	}
 	if m.search != "" && !m.searching && !m.detail && m.conf == nil && !m.help {
 		hs = append([]hint{{key: "n N", desc: "next / prev", prio: 2}, {key: "esc", desc: "clear search", prio: 3}}, hs...)
 	}
@@ -232,11 +235,24 @@ func (m model) helpView() string {
 		hint{key: "tab", desc: "focus the dashboard tiles, then ← → and enter"}, hint{key: "1-5 / click", desc: "open a tile directly: big chart and full legend"}) + "\n" +
 		section("Free memory",
 			hint{key: "x", desc: "terminate (SIGTERM)", danger: true}, hint{key: "X", desc: "force kill (SIGKILL)", danger: true},
-			hint{key: "p", desc: "purge disk cache (root)", danger: true}) + "\n" +
+			hint{key: "p", desc: "purge / drop caches (root)", danger: true},
+			hint{key: "S", desc: "empty swap, where the OS allows it (Linux, root)", danger: true}) + "\n" +
 		section("Flame view", hint{key: "↓ ↑ ← →", desc: "child, parent, neighbours"}, hint{key: "enter / esc", desc: "zoom in / out"})
 	body := lipgloss.JoinHorizontal(lipgloss.Top, left, "    ", right)
 	if m.w < 140 { // not enough room for two columns
 		body = left + "\n" + right
 	}
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("39")).Padding(0, 1).Render(body)
+}
+
+// insertAfter puts h right after the hint whose key is key (or appends it).
+func insertAfter(hs []hint, key string, h hint) []hint {
+	for i, x := range hs {
+		if x.key == key {
+			out := append([]hint(nil), hs[:i+1]...)
+			out = append(out, h)
+			return append(out, hs[i+1:]...)
+		}
+	}
+	return append(hs, h)
 }

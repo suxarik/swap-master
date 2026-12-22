@@ -1,6 +1,6 @@
 # swap-master
 
-Small TUI for macOS: who holds your swap, which pid/process/path, and ways to free it.
+Small TUI for macOS and Linux: who holds your swap, which pid/process/path, and ways to free it.
 
     go build -o swap-master .
     ./swap-master            # your own processes
@@ -46,6 +46,23 @@ Every destructive action asks for confirmation. System processes get a warning b
 about to kill and why it matters: **important** ones (Finder, Dock, anything root-owned or under /System,
 or the terminal running swap-master) need `y`; **critical** ones (launchd, WindowServer, loginwindow,
 kernel_task ...) need you to type `yes`.
+
+## Platforms
+| OS | Status | Per-process swap comes from | Pressure signal |
+|---|---|---|---|
+| macOS | full | `footprint` (swapped **or** compressed; needs sudo for other users' processes) | kernel level + `memory_pressure` |
+| Linux | full | `/proc/<pid>/status` `VmSwap`, exact for **all** processes without root; per-mapping breakdown from `smaps` (own processes, or root) | PSI (`/proc/pressure/memory`) |
+| other | builds, reports "unsupported operating system" | - | - |
+
+Linux specifics: the RAM tile shows app / **kernel** / **zram** / cache / free; `p` writes `3` to
+`/proc/sys/vm/drop_caches`; and **`S` really empties swap** with `swapoff -a && swapon -a` (root). It refuses
+unless free RAM can hold everything that is swapped, because `swapoff` would otherwise invoke the OOM killer.
+macOS has no equivalent, so there `S` just explains that killing the holders is the only way.
+
+Layout: OS-free code (TUI, charts, tiles, search, risk logic) is common; everything that touches the OS lives in
+`*_darwin.go`, `*_linux.go` and `scan_other.go`. The Linux readers live in `procfs.go` without a build tag and
+take a root directory, so they are tested on any OS against a fake `/proc` (`procfs_test.go`); CI also runs the
+suite on Linux and cross-compiles every target. Windows is not supported (no `/proc`, no signals).
 
 ## How it works
 - Per-process numbers come from `footprint` (the "swapped" column = swapped out **or**

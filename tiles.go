@@ -197,8 +197,8 @@ func (m model) tilesView() string {
 	}
 	rt := tile(m.tileState(2), outer, "RAM", fmt.Sprintf("%s/%s", gib(y.MemUsed), gib(y.MemTotal)), sevColor(ramL), sevColor(ramL),
 		stackedBar(y, iw), spark(series(hist, usedPct), iw, 100, "75"),
-		col("75", "app "+gib(y.App))+" "+col("203", "wired "+gib(y.Wired)),
-		col("177", "comp "+gib(y.Compressor))+" "+col("108", "cache "+gib(y.Cached))+sDim.Render(fmt.Sprintf(" %d%%", y.FreePct)))
+		col("75", "app "+gib(y.App))+" "+col("203", labelWired+" "+gib(y.Wired)),
+		col("177", labelCompShort+" "+gib(y.Compressor))+" "+col("108", "cache "+gib(y.Cached))+sDim.Render(fmt.Sprintf(" %d%%", y.FreePct)))
 
 	// swap
 	swFrac := 0.0
