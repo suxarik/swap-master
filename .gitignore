@@ -1,1 +1,9 @@
-swap-master
+/swap-master
+/swap-master-*
+*.test
+.DS_Store
+# generated intermediates (rebuilt by tools/*.sh)
+docs/assets/src/
+docs/assets/screens/*.svg
+docs/assets/brand/banner.svg
+docs/assets/brand/social.svg

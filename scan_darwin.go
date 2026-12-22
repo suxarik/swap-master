@@ -108,7 +108,8 @@ func runFootprint(args ...string) ([]fpProc, error) {
 	f.Close()
 	defer os.Remove(name)
 	// footprint exits non-zero when some processes vanish or are denied; the JSON is still usable.
-	_ = exec.Command("footprint", append(args, "-j", name)...).Run()
+	// run at low priority (nice 10): a full scan is a burst of work and should not slow the machine you are inspecting
+	_ = exec.Command("/usr/bin/nice", append([]string{"-n", "10", "footprint"}, append(args, "-j", name)...)...).Run()
 	b, err := os.ReadFile(name)
 	if err != nil || len(b) == 0 {
 		return nil, fmt.Errorf("footprint produced no data")
@@ -129,7 +130,7 @@ func footprintPIDs(pids []int) []fpProc {
 		wg  sync.WaitGroup
 		ch  = make(chan int)
 	)
-	for w := 0; w < 8; w++ {
+	for w := 0; w < 4; w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

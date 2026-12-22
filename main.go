@@ -5,21 +5,29 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// version is set at release time.
-const version = "0.8.0"
+// version is set at release time (-ldflags "-X main.version=...").
+var version = "0.9.0"
 
 func main() {
 	once := flag.Bool("once", false, "print a report and exit (no TUI)")
 	top := flag.Int("n", 25, "rows to print with --once")
 	tree := flag.Bool("tree", false, "with --once: print the parent/child tree")
 	apps := flag.Bool("apps", false, "with --once: group by application")
+	interval := flag.Duration("interval", 2*time.Second, "pause between live samples of CPU, RAM and I/O (each sample takes about 1s)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *interval < time.Second {
+		*interval = time.Second
+	}
+	liveInterval = *interval
+	debug.SetGCPercent(40) // a small, steady heap matters more than raw speed here
 	if *showVersion {
 		fmt.Println("swap-master", version)
 		return
