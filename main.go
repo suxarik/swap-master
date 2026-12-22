@@ -11,7 +11,7 @@ import (
 )
 
 // version is set at release time.
-const version = "0.3.0"
+const version = "0.4.0"
 
 func main() {
 	once := flag.Bool("once", false, "print a report and exit (no TUI)")
