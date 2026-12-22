@@ -18,6 +18,9 @@ Header: live CPU, load, RAM (wired / compressed / free), swap, swap in/out rate 
 LOW / MEDIUM / HIGH **pressure** verdict. Used swap alone is not pressure: the verdict weighs the kernel's
 own pressure level, active swap traffic, how full swap is, free memory, compressor size and load.
 
+Under it, **history** sparklines (newest on the right, about the last six minutes) show pressure, swap out,
+swap in, CPU and disk IOPS, so you can tell whether things are getting worse or already settling.
+
 Keys: ↑↓ move · ←→ collapse/expand (← on a leaf jumps to its parent) · `[` `]` collapse/expand all ·
 t view · space select row · c select whole subtree/group · a all · u none · enter details
 (or expand an app group) · s sort · / search (n / N next / prev match) · f filter · x SIGTERM · X SIGKILL · p `purge` · r refresh · q quit.
