@@ -13,7 +13,7 @@ import (
 )
 
 // version is set at release time (-ldflags "-X main.version=...").
-var version = "0.8.0"
+var version = "0.9.0"
 
 func main() {
 	once := flag.Bool("once", false, "print a report and exit (no TUI)")
