@@ -36,9 +36,10 @@ var (
 type hintStyle int
 
 const (
-	styleFull  hintStyle = iota // padded chips with a description
-	styleTight                  // unpadded chips, one-space gaps
-	styleKeys                   // keys only
+	styleFull    hintStyle = iota // padded chips, roomy gaps
+	styleCompact                  // padded chips, one-space gaps
+	styleTight                    // unpadded chips, one-space gaps
+	styleKeys                     // keys only
 )
 
 func renderHint(h hint, st hintStyle) string {
@@ -46,7 +47,7 @@ func renderHint(h hint, st hintStyle) string {
 	if h.danger {
 		chip = chipDanger
 	}
-	if st != styleFull {
+	if st >= styleTight {
 		chip = tightKey
 		if h.danger {
 			chip = tightDanger
@@ -58,19 +59,35 @@ func renderHint(h hint, st hintStyle) string {
 	return chip.Render(h.key) + chipDesc.Render(" "+h.desc)
 }
 
-func joinHints(hs []hint, st hintStyle) string {
+// gapParts returns the plain spacing around one gap: spaces before the divider,
+// whether it draws a divider, and spaces after (or all the spaces for a plain gap).
+func gapParts(st hintStyle, sep bool) (before int, divider bool, after int) {
+	switch {
+	case st == styleFull && sep:
+		return 1, true, 1
+	case st == styleFull:
+		return 2, false, 0
+	case sep:
+		return 0, true, 0
+	}
+	return 1, false, 0
+}
+
+// joinHints lays the hints out; extra[i] adds spaces to the gap before hint i so a
+// short row can be stretched across the whole width (nil means no stretching).
+func joinHints(hs []hint, st hintStyle, extra []int) string {
 	var b strings.Builder
 	for i, h := range hs {
 		if i > 0 {
-			switch {
-			case st == styleFull && h.sep:
-				b.WriteString(" " + chipSep.Render("│") + " ")
-			case st == styleFull:
-				b.WriteString("  ")
-			case h.sep:
-				b.WriteString(chipSep.Render("│"))
-			default:
-				b.WriteString(" ")
+			e := 0
+			if i < len(extra) {
+				e = extra[i]
+			}
+			before, div, after := gapParts(st, h.sep)
+			if div {
+				b.WriteString(strings.Repeat(" ", before+e/2) + chipSep.Render("│") + strings.Repeat(" ", after+e-e/2))
+			} else {
+				b.WriteString(strings.Repeat(" ", before+e))
 			}
 		}
 		b.WriteString(renderHint(h, st))
@@ -78,13 +95,47 @@ func joinHints(hs []hint, st hintStyle) string {
 	return b.String()
 }
 
-// fitRow puts the hints on ONE line, trying in order: everything as padded chips;
-// everything as tight chips; tight chips with the least important hints dropped
-// (the "? help" chip says there is more); and only then keys without descriptions.
+// justify stretches a row that fits with room to spare. Spare columns are handed out
+// one at a time, group dividers getting two for every one a plain gap gets, until the
+// row is full or every gap reached its cap, so the bar uses the screen instead of
+// hugging the left edge.
+func justify(hs []hint, st hintStyle, width int) string {
+	spare := width - lipgloss.Width(joinHints(hs, st, nil))
+	extra := make([]int, len(hs))
+	const capSep, capNorm = 12, 3
+	for spare > 0 {
+		gave := false
+		for pass := 0; pass < 3 && spare > 0; pass++ {
+			for i := 1; i < len(hs) && spare > 0; i++ {
+				switch {
+				case hs[i].sep && extra[i] < capSep:
+					extra[i]++
+					spare--
+					gave = true
+				case !hs[i].sep && pass == 0 && extra[i] < capNorm:
+					extra[i]++
+					spare--
+					gave = true
+				}
+			}
+		}
+		if !gave {
+			break
+		}
+	}
+	return joinHints(hs, st, extra)
+}
+
+// fitRow puts the hints on ONE line and uses the width it is given. It picks the
+// roomiest style that shows every hint (padded chips, then compact, then tight) and
+// stretches it to fill the row. Only when even tight chips overflow are the least
+// important hints dropped (the "? help" chip says there is more), then descriptions.
 func fitRow(hs []hint, width int) string {
-	fits := func(items []hint, st hintStyle) bool { return lipgloss.Width(joinHints(items, st)) <= width }
-	if fits(hs, styleFull) {
-		return joinHints(hs, styleFull)
+	fits := func(items []hint, st hintStyle) bool { return lipgloss.Width(joinHints(items, st, nil)) <= width }
+	for _, st := range []hintStyle{styleFull, styleCompact, styleTight} {
+		if fits(hs, st) {
+			return justify(hs, st, width)
+		}
 	}
 	items := append([]hint(nil), hs...)
 	for !fits(items, styleTight) {
@@ -106,7 +157,8 @@ func fitRow(hs []hint, width int) string {
 	if !fits(items, st) {
 		st = styleKeys
 	}
-	return lipgloss.NewStyle().MaxWidth(width).Render(joinHints(items, st))
+	// with the least important hints gone there may be room to spare again
+	return lipgloss.NewStyle().MaxWidth(width).Render(justify(items, st, width))
 }
 
 // hintBar returns the one-line footer for what the user can do right now.
@@ -115,6 +167,8 @@ func (m model) hintBar() string {
 	switch {
 	case m.help:
 		hs = []hint{{key: "any key", desc: "close help"}}
+	case m.focus && m.tile < 0 && !m.help && m.conf == nil:
+		hs = []hint{{key: "←→", desc: "choose tile"}, {key: "enter", desc: "open"}, {key: "1-5", desc: "jump", prio: 3}, {key: "esc", desc: "back to list"}, {key: "?", desc: "help", sep: true, prio: 2}, {key: "q", desc: "quit"}}
 	case m.tile >= 0:
 		hs = []hint{{key: "esc", desc: "back"}, {key: "←→", desc: "next tile", prio: 2}, {key: "1-5", desc: "jump to tile", prio: 3}, {key: "click", desc: "tile", prio: 4}}
 	case m.conf != nil:
@@ -144,7 +198,7 @@ func (m model) hintBar() string {
 			{key: "space", desc: "select", sep: true, prio: 3}, {key: "c", desc: "subtree", prio: 5}, {key: "a", desc: "all", prio: 5}, {key: "u", desc: "none", prio: 5},
 			{key: "enter", desc: "details", sep: true}, {key: "r", desc: "refresh", prio: 4},
 			{key: "x", desc: "terminate", danger: true, sep: true}, {key: "X", desc: "force kill", danger: true, prio: 3}, {key: "p", desc: "purge cache", danger: true, prio: 4},
-			{key: "1-5", desc: "tiles", sep: true, prio: 3},
+			{key: "tab", desc: "tiles", sep: true, prio: 2},
 			{key: "?", desc: "help", sep: true}, {key: "q", desc: "quit"},
 		}
 	}
@@ -175,7 +229,7 @@ func (m model) helpView() string {
 		hint{key: "space", desc: "select the row"}, hint{key: "c", desc: "select its whole subtree / group"},
 		hint{key: "a", desc: "select all"}, hint{key: "u", desc: "select none"},
 		hint{key: "enter", desc: "details with history chart (or expand a group)"}, hint{key: "r", desc: "refresh now"},
-		hint{key: "1-5 / click", desc: "open a dashboard tile: big chart and full legend"}) + "\n" +
+		hint{key: "tab", desc: "focus the dashboard tiles, then ← → and enter"}, hint{key: "1-5 / click", desc: "open a tile directly: big chart and full legend"}) + "\n" +
 		section("Free memory",
 			hint{key: "x", desc: "terminate (SIGTERM)", danger: true}, hint{key: "X", desc: "force kill (SIGKILL)", danger: true},
 			hint{key: "p", desc: "purge disk cache (root)", danger: true}) + "\n" +
