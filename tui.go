@@ -534,6 +534,12 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "r":
 		m.loading = true
 		return m, rescan()
+	case "S":
+		if !canCleanSwap {
+			m.status, m.statusBad = osName+" cannot empty swap: kill or quit the processes that hold it (x / X)", true
+			break
+		}
+		m.conf = &confirm{action: "emptyswap"}
 	case "x", "X", "p":
 		act := map[string]string{"x": "term", "X": "kill", "p": "purge"}[s]
 		c := &confirm{action: act}
@@ -552,8 +558,12 @@ func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func runConfirmed(c *confirm) tea.Cmd {
 	return func() tea.Msg {
-		if c.action == "purge" {
-			text, err := purge()
+		switch c.action {
+		case "purge":
+			text, err := freeCaches()
+			return doneMsg{text, err}
+		case "emptyswap":
+			text, err := cleanSwap()
 			return doneMsg{text, err}
 		}
 		sig := syscall.SIGTERM
@@ -752,9 +762,13 @@ func (m model) confirmView() string {
 	if w < 40 {
 		w = 40
 	}
-	if c.action == "purge" {
+	if c.action == "purge" || c.action == "emptyswap" {
+		title, note := purgeTitle, purgeNote
+		if c.action == "emptyswap" {
+			title, note = emptySwapTitle, emptySwapNote
+		}
 		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("214")).Padding(0, 1).Width(w).
-			Render(sWarn.Render("Run `purge`?") + "\nDrops the disk cache. It does NOT empty swap, and needs root.\n" + sDim.Render("y to confirm, any other key cancels"))
+			Render(sWarn.Render(title) + "\n" + note + "\n" + sDim.Render("y to confirm, any other key cancels"))
 	}
 
 	var sz int64
@@ -839,7 +853,7 @@ func (m model) detailView() string {
 	kv("user", p.User)
 	kv("path", p.Path)
 	kv("command", m.cmdline)
-	kv("swapped", human(p.Swapped)+" (swapped out or held in the memory compressor)")
+	kv("swapped", human(p.Swapped)+" "+swappedNote)
 	kv("footprint", human(p.Footprint))
 	kv("resident", human(p.RSS))
 	if r := riskOf(p, selfChain(m.snap)); r.Level > riskNormal {
@@ -860,7 +874,7 @@ func (m model) detailView() string {
 		}
 		b.WriteString(fmt.Sprintf("  %10s  %s\n", human(c.Swapped), c.Name))
 	}
-	b.WriteString("\n" + sDim.Render("macOS keeps swap in shared files, not per process: they live in the swapfile* files above and cannot be\nattributed to one file. Killing the process frees its pages at once; the OS shrinks the files later.") + "\n")
+	b.WriteString("\n" + sDim.Render(swapNote) + "\n")
 	return b.String()
 }
 
@@ -902,7 +916,7 @@ func (m model) headerView() string {
 	s, y := m.snap, m.sys
 	pr := assess(y)
 
-	title := sTitle.Render("swap-master") + sDim.Render("  macOS swap by process")
+	title := sTitle.Render("swap-master") + sDim.Render("  "+osName+" swap by process")
 	if y.OK {
 		title += "   " + sDim.Render(trunc(strings.Join(pr.Reasons, "; "), m.w-40))
 	}
@@ -914,7 +928,7 @@ func (m model) headerView() string {
 	}
 	out = append(out, sDim.Render(trunc(fmt.Sprintf("%d processes hold %s swapped out or compressed in RAM (swap files hold part of it)", len(s.Procs), human(tot)), m.w)))
 	if !s.Root && s.Total > 0 {
-		out = append(out, sWarn.Render(trunc(fmt.Sprintf("not root: %d of %d processes (other users') cannot be inspected. Run with sudo for everything.", s.Skipped, s.Total), m.w)))
+		out = append(out, sWarn.Render(trunc(rootNotice(s), m.w)))
 	}
 	return strings.Join(out, "\n") + "\n"
 }

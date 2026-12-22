@@ -211,11 +211,11 @@ func signalRows(y Sys) []sigRow {
 		load = y.Load1 / float64(y.Cores)
 	}
 	return []sigRow{
-		{"kernel memory pressure", kname, "warning", "critical", kl},
+		{kernelPressure, kname, "warning", "critical", kl},
 		{"swap fullness", fmt.Sprintf("%.0f%%", swapFull), "> 80%", "> 95%", lv(swapFull, 80, 95)},
 		{"swap out", fmt.Sprintf("%.1f MB/s", y.SwapOutBps/MB), "> 5 MB/s", "> 50 MB/s", lv(y.SwapOutBps/MB, 5, 50)},
 		{"swap in", fmt.Sprintf("%.1f MB/s", y.SwapInBps/MB), "> 5 MB/s", "> 50 MB/s", lv(y.SwapInBps/MB, 5, 50)},
-		{"compressor size", fmt.Sprintf("%.0f%% of RAM", comp), "> 35%", "-", lv(comp, 35, 1e9)},
+		{compressorName, fmt.Sprintf("%.0f%% of RAM", comp), "> 35%", "-", lv(comp, 35, 1e9)},
 		{"memory available", fmt.Sprintf("%d%%", y.FreePct), "< 20%", "< 10%", avail},
 		{"CPU busy", fmt.Sprintf("%.0f%%", y.CPUBusy()), "> 90%", "-", lv(y.CPUBusy(), 90, 1e9)},
 		{"load per core", fmt.Sprintf("%.2f", load), "> 1.5", "-", lv(load, 1.5, 1e9)},
@@ -287,11 +287,11 @@ func (m model) tileScreen() string {
 			[]string{"75", "203", "177", "108", "238"}, float64(y.MemTotal), [3]string{human(y.MemTotal), human(y.MemTotal / 2), "0"}, h))
 		T := y.MemTotal
 		b.WriteString("\n" + legendRow("75", "app memory", human(y.App), pctOf(y.App, T)+"  anonymous memory your apps are using") + "\n")
-		b.WriteString(legendRow("203", "wired", human(y.Wired), pctOf(y.Wired, T)+"  pinned by the kernel, can never be swapped") + "\n")
-		b.WriteString(legendRow("177", "compressed", human(y.Compressor), pctOf(y.Compressor, T)+"  RAM holding compressed pages (cheaper than swap)") + "\n")
+		b.WriteString(legendRow("203", labelWired, human(y.Wired), pctOf(y.Wired, T)+"  "+wiredNote) + "\n")
+		b.WriteString(legendRow("177", labelCompressed, human(y.Compressor), pctOf(y.Compressor, T)+"  "+compressedNote) + "\n")
 		b.WriteString(legendRow("108", "cache", human(y.Cached), pctOf(y.Cached, T)+"  file cache, reclaimable instantly: counts as available") + "\n")
 		b.WriteString(legendRow("238", "free", human(y.Unused), pctOf(y.Unused, T)+"  untouched; the OS keeps this small on purpose") + "\n")
-		b.WriteString(fmt.Sprintf("\n%s = app + wired + compressed = %s     %s %d%%\n", sHead.Render("used"), human(y.MemUsed), sHead.Render("available"), y.FreePct))
+		b.WriteString(fmt.Sprintf("\n%s = app + "+labelWired+" + "+labelCompressed+" = %s     %s %d%%\n", sHead.Render("used"), human(y.MemUsed), sHead.Render("available"), y.FreePct))
 
 	case 3: // SWAP
 		h := m.chartHeight(15)
