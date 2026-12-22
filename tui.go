@@ -817,14 +817,8 @@ func (m model) headerView() string {
 	lines = append(lines, sTitle.Render("swap-master")+"  "+badge[pr.Level].Render("PRESSURE "+pr.Label)+" "+sDim.Render(trunc(strings.Join(pr.Reasons, "; "), m.w-30)))
 
 	if y.OK {
-		ramFrac := 0.0
-		if y.MemTotal > 0 {
-			ramFrac = float64(y.MemUsed) / float64(y.MemTotal)
-		}
-		lines = append(lines, fmt.Sprintf("CPU %s %3.0f%%  load %.1f/%d    RAM %s %s of %s  %s",
-			bar(y.CPUBusy()/100, 12), y.CPUBusy(), y.Load1, y.Cores,
-			bar(ramFrac, 12), human(y.MemUsed), human(y.MemTotal),
-			sDim.Render(fmt.Sprintf("wired %s  compressed %s  free %d%%", human(y.Wired), human(y.Compressor), y.FreePct))))
+		lines = append(lines, fmt.Sprintf("CPU %s %3.0f%%  load %.1f/%d", bar(y.CPUBusy()/100, 12), y.CPUBusy(), y.Load1, y.Cores))
+		lines = append(lines, ramLine(y, m.w))
 	} else {
 		lines = append(lines, sDim.Render("CPU / RAM  measuring…"))
 	}
@@ -928,4 +922,48 @@ func (m model) searchLine() string {
 		line += sWarn.Render(fmt.Sprintf("  (+%d inside collapsed rows: press ] to expand all)", hidden))
 	}
 	return trunc(line, m.w*3)
+}
+
+// ramLine shows where memory really goes as one stacked bar. Cached files are
+// drawn apart from "used": the OS fills spare RAM with cache on purpose and
+// drops it the moment an app needs the space, so a full bar of cache is healthy.
+func ramLine(y Sys, width int) string {
+	type seg struct {
+		name  string
+		bytes int64
+		color lipgloss.Color
+	}
+	segs := []seg{
+		{"app", y.App, lipgloss.Color("75")},
+		{"wired", y.Wired, lipgloss.Color("203")},
+		{"compressed", y.Compressor, lipgloss.Color("177")},
+		{"cache", y.Cached, lipgloss.Color("108")},
+		{"free", y.Unused, lipgloss.Color("238")},
+	}
+	barW := 32
+	if width < 120 {
+		barW = 20
+	}
+	var b strings.Builder
+	used := 0
+	for i, s := range segs {
+		n := 0
+		if y.MemTotal > 0 {
+			n = int(float64(s.bytes)/float64(y.MemTotal)*float64(barW) + 0.5)
+		}
+		if i == len(segs)-1 || used+n > barW {
+			n = barW - used // the last segment takes the rounding remainder
+		}
+		if n < 0 {
+			n = 0
+		}
+		used += n
+		b.WriteString(lipgloss.NewStyle().Foreground(s.color).Render(strings.Repeat("█", n)))
+	}
+	var leg []string
+	for _, s := range segs {
+		leg = append(leg, lipgloss.NewStyle().Foreground(s.color).Render("■")+sDim.Render(fmt.Sprintf(" %s %s", s.name, human(s.bytes))))
+	}
+	return fmt.Sprintf("RAM %s %s of %s used  %s  %s", b.String(), human(y.MemUsed), human(y.MemTotal),
+		strings.Join(leg, "  "), sDim.Render(fmt.Sprintf("(cache is reclaimable; %d%% available)", y.FreePct)))
 }
