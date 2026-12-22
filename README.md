@@ -18,6 +18,11 @@ Header: live CPU, load, RAM (wired / compressed / free), swap, swap in/out rate 
 LOW / MEDIUM / HIGH **pressure** verdict. Used swap alone is not pressure: the verdict weighs the kernel's
 own pressure level, active swap traffic, how full swap is, free memory, compressor size and load.
 
+The RAM bar is a stacked breakdown like Activity Monitor's: app + wired + compressed is "used";
+**cache** (files the OS keeps in spare RAM) is drawn apart because it is reclaimable and is dropped the
+moment an app needs the space. A "full" Mac with a big cache segment is healthy; `top`'s "used" counts the
+cache, which is why it always looks full. "available" is the kernel's own free-percentage.
+
 Under it, **history** sparklines (newest on the right, about the last six minutes) show pressure, swap out,
 swap in, CPU and disk IOPS, so you can tell whether things are getting worse or already settling.
 
