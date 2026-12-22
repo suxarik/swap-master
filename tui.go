@@ -166,7 +166,7 @@ func (m *model) clamp() {
 }
 
 func (m model) visible() int {
-	v := m.h - 10 - lipgloss.Height(m.hintBar())
+	v := m.h - 5 - strings.Count(m.headerView(), "\n") - lipgloss.Height(m.hintBar())
 	if v < 3 {
 		v = 3
 	}
@@ -721,23 +721,23 @@ func kfmt(v float64) string {
 
 // headerView is the five-line dashboard: verdict, CPU/RAM, swap and I/O, swap files, notices.
 func (m model) headerView() string {
-	var b strings.Builder
+	var lines []string
 	s, y := m.snap, m.sys
 	pr := assess(y)
 
-	b.WriteString(sTitle.Render("swap-master") + "  " + badge[pr.Level].Render("PRESSURE "+pr.Label) + " " + sDim.Render(trunc(strings.Join(pr.Reasons, "; "), m.w-30)) + "\n")
+	lines = append(lines, sTitle.Render("swap-master")+"  "+badge[pr.Level].Render("PRESSURE "+pr.Label)+" "+sDim.Render(trunc(strings.Join(pr.Reasons, "; "), m.w-30)))
 
 	if y.OK {
 		ramFrac := 0.0
 		if y.MemTotal > 0 {
 			ramFrac = float64(y.MemUsed) / float64(y.MemTotal)
 		}
-		b.WriteString(fmt.Sprintf("CPU %s %3.0f%%  load %.1f/%d    RAM %s %s of %s  %s\n",
+		lines = append(lines, fmt.Sprintf("CPU %s %3.0f%%  load %.1f/%d    RAM %s %s of %s  %s",
 			bar(y.CPUBusy()/100, 12), y.CPUBusy(), y.Load1, y.Cores,
 			bar(ramFrac, 12), human(y.MemUsed), human(y.MemTotal),
 			sDim.Render(fmt.Sprintf("wired %s  compressed %s  free %d%%", human(y.Wired), human(y.Compressor), y.FreePct))))
 	} else {
-		b.WriteString(sDim.Render("CPU / RAM  measuring…") + "\n")
+		lines = append(lines, sDim.Render("CPU / RAM  measuring…"))
 	}
 
 	frac := 0.0
@@ -749,7 +749,7 @@ func (m model) headerView() string {
 		io = fmt.Sprintf("   swap in %s  out %s   disk %s IOPS (r %s / w %s)",
 			rate(y.SwapInBps), rate(y.SwapOutBps), kfmt(y.ReadIOPS+y.WriteIOPS), kfmt(y.ReadIOPS), kfmt(y.WriteIOPS))
 	}
-	b.WriteString(fmt.Sprintf("Swap %s %s of %s (%.0f%%)%s\n", bar(frac, 12), human(s.Swap.Used), human(s.Swap.Total), frac*100, io))
+	lines = append(lines, fmt.Sprintf("Swap %s %s of %s (%.0f%%)%s", bar(frac, 12), human(s.Swap.Used), human(s.Swap.Total), frac*100, io))
 
 	var fsz, tot int64
 	for _, f := range s.Files {
@@ -762,13 +762,12 @@ func (m model) headerView() string {
 	if len(s.Files) > 0 {
 		dir = s.Files[0].Path[:strings.LastIndex(s.Files[0].Path, "/")+1] + "swapfile*"
 	}
-	b.WriteString(sDim.Render(trunc(fmt.Sprintf("%d swap files (%s, %s)   %d processes hold %s swapped or compressed", len(s.Files), dir, human(fsz), len(s.Procs), human(tot)), m.w)) + "\n")
+	lines = append(lines, sDim.Render(trunc(fmt.Sprintf("%d swap files (%s, %s)   %d processes hold %s swapped or compressed", len(s.Files), dir, human(fsz), len(s.Procs), human(tot)), m.w)))
 	if !s.Root && s.Total > 0 {
-		b.WriteString(sWarn.Render(trunc(fmt.Sprintf("not root: %d of %d processes (other users') cannot be inspected. Run with sudo for everything.", s.Skipped, s.Total), m.w)) + "\n")
-	} else {
-		b.WriteString("\n")
+		lines = append(lines, sWarn.Render(trunc(fmt.Sprintf("not root: %d of %d processes (other users') cannot be inspected. Run with sudo for everything.", s.Skipped, s.Total), m.w)))
 	}
-	return b.String()
+	// a blank line between rows keeps them from visually merging
+	return strings.Join(lines, "\n\n") + "\n"
 }
 
 // rowHit reports whether the row itself matches the active search.

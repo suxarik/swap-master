@@ -54,7 +54,7 @@ func flow(hints []hint, width int) string {
 	if cur != "" {
 		lines = append(lines, cur)
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n\n") // blank line between rows so they do not merge
 }
 
 // hintBar returns the footer hints for what the user can do right now.
