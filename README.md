@@ -14,17 +14,16 @@ Views (`t` cycles): **flame** (see below), **tree** (htop-style parent/child, th
 by .app bundle, collapsed to one line per app) and **flat**. In tree and app views the TOTAL column
 is the swap of a row plus everything under it.
 
-Header: live CPU, load, RAM (wired / compressed / free), swap, swap in/out rate and disk IOPS, with a
-LOW / MEDIUM / HIGH **pressure** verdict. Used swap alone is not pressure: the verdict weighs the kernel's
-own pressure level, active swap traffic, how full swap is, free memory, compressor size and load.
+Dashboard: one row of tiles (PRESSURE, CPU, RAM, SWAP, DISK), wrapping to a second row on narrow
+terminals. Each tile has a big value, a bar, a sparkline of its recent history (about six minutes,
+newest on the right) and two lines of detail, and its border turns orange or red as it gets stressed.
+PRESSURE is a LOW / MEDIUM / HIGH verdict that weighs the kernel's own pressure level, active swap
+traffic, how full swap is, free memory, compressor size and load. Used swap alone is not pressure.
 
-The RAM bar is a stacked breakdown like Activity Monitor's: app + wired + compressed is "used";
-**cache** (files the OS keeps in spare RAM) is drawn apart because it is reclaimable and is dropped the
-moment an app needs the space. A "full" Mac with a big cache segment is healthy; `top`'s "used" counts the
-cache, which is why it always looks full. "available" is the kernel's own free-percentage.
-
-Under it, **history** sparklines (newest on the right, about the last six minutes) show pressure, swap out,
-swap in, CPU and disk IOPS, so you can tell whether things are getting worse or already settling.
+The RAM tile is a stacked bar like Activity Monitor's: app + wired + compressed is "used"; **cache**
+(files the OS keeps in spare RAM) is drawn apart because it is reclaimable and dropped the moment an app
+needs the space. A "full" Mac with a big cache segment is healthy; `top`'s "used" counts the cache, which
+is why it always looks full. The percentage next to it is the kernel's own "available" figure.
 
 Keys: ↑↓ move · ←→ collapse/expand (← on a leaf jumps to its parent) · `[` `]` collapse/expand all ·
 t view · space select row · c select whole subtree/group · a all · u none · enter details
