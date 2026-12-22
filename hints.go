@@ -115,6 +115,8 @@ func (m model) hintBar() string {
 	switch {
 	case m.help:
 		hs = []hint{{key: "any key", desc: "close help"}}
+	case m.tile >= 0:
+		hs = []hint{{key: "esc", desc: "back"}, {key: "←→", desc: "next tile", prio: 2}, {key: "1-5", desc: "jump to tile", prio: 3}, {key: "click", desc: "tile", prio: 4}}
 	case m.conf != nil:
 		if m.conf.worst == riskCritical {
 			hs = []hint{{key: "yes ⏎", desc: "type it to confirm", danger: true}, {key: "esc", desc: "cancel", sep: true}}
@@ -142,6 +144,7 @@ func (m model) hintBar() string {
 			{key: "space", desc: "select", sep: true, prio: 3}, {key: "c", desc: "subtree", prio: 5}, {key: "a", desc: "all", prio: 5}, {key: "u", desc: "none", prio: 5},
 			{key: "enter", desc: "details", sep: true}, {key: "r", desc: "refresh", prio: 4},
 			{key: "x", desc: "terminate", danger: true, sep: true}, {key: "X", desc: "force kill", danger: true, prio: 3}, {key: "p", desc: "purge cache", danger: true, prio: 4},
+			{key: "1-5", desc: "tiles", sep: true, prio: 3},
 			{key: "?", desc: "help", sep: true}, {key: "q", desc: "quit"},
 		}
 	}
@@ -171,7 +174,8 @@ func (m model) helpView() string {
 	right := section("Select and inspect",
 		hint{key: "space", desc: "select the row"}, hint{key: "c", desc: "select its whole subtree / group"},
 		hint{key: "a", desc: "select all"}, hint{key: "u", desc: "select none"},
-		hint{key: "enter", desc: "details with history chart (or expand a group)"}, hint{key: "r", desc: "refresh now"}) + "\n" +
+		hint{key: "enter", desc: "details with history chart (or expand a group)"}, hint{key: "r", desc: "refresh now"},
+		hint{key: "1-5 / click", desc: "open a dashboard tile: big chart and full legend"}) + "\n" +
 		section("Free memory",
 			hint{key: "x", desc: "terminate (SIGTERM)", danger: true}, hint{key: "X", desc: "force kill (SIGKILL)", danger: true},
 			hint{key: "p", desc: "purge disk cache (root)", danger: true}) + "\n" +
