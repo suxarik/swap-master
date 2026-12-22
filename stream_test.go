@@ -173,7 +173,7 @@ func TestListRefreshesByItself(t *testing.T) {
 		m, next = nm.(model), c
 	}
 	mu.Lock()
-	if len(opts) != 2 || !opts[1].Light || !opts[1].Known[30] || !opts[1].Known[31] {
+	if len(opts) != 2 || !opts[1].Light || !opts[1].Only[30] || !opts[1].Only[31] {
 		t.Errorf("a refresh is light and knows the holders: %+v", opts)
 	}
 	mu.Unlock()
@@ -197,7 +197,7 @@ func TestRescanPauseAdaptsToScanCost(t *testing.T) {
 	if got := rescanPause(10 * time.Millisecond); got != floor {
 		t.Errorf("a cheap scan waits the minimum, got %v", got)
 	}
-	if got := rescanPause(30 * time.Second); got != 2*time.Minute {
+	if got := rescanPause(time.Minute); got != 2*time.Minute {
 		t.Errorf("a slow scan backs off to the cap, got %v", got)
 	}
 	rescanEvery = 7 * time.Second
@@ -216,5 +216,72 @@ func TestCursorFollowsItsProcessWhenTheListReorders(t *testing.T) {
 	m.followCursor(key)
 	if m.cursor != 0 || m.rows()[m.cursor].Proc.PID != 3 {
 		t.Errorf("the cursor should stay on pid 3, now row %d", m.cursor)
+	}
+}
+
+// A small refresh measures a few processes. The rest of the list must stay as it was,
+// not shrink to the few that were looked at (that made the whole list jump).
+func TestSmallRefreshKeepsTheOtherHolders(t *testing.T) {
+	prev := []Proc{{PID: 1, Name: "a", Swapped: 900}, {PID: 2, Name: "b", Swapped: 500}, {PID: 3, Name: "c", Swapped: 100}}
+	acc := newAcc(prev)
+	acc.light = true
+	acc.apply(scanEvent{All: map[int]Proc{1: {PID: 1, Name: "a"}, 2: {PID: 2, Name: "b"}, 4: {PID: 4, Name: "new"}}}) // 3 exited
+	acc.apply(scanEvent{Measured: []Proc{{PID: 1, Name: "a", Swapped: 300}, {PID: 4, Name: "new", Swapped: 800}}, Done: 2})
+	got := map[int]int64{}
+	for _, p := range acc.final() {
+		got[p.PID] = p.Swapped
+		if p.Pending {
+			t.Errorf("pid %d should not be marked pending", p.PID)
+		}
+	}
+	want := map[int]int64{1: 300, 2: 500, 4: 800} // 1 updated, 2 kept as it was, 4 found, 3 gone
+	if len(got) != 3 || got[1] != 300 || got[2] != 500 || got[4] != 800 {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if !acc.fresh[1] || acc.fresh[2] {
+		t.Errorf("only measured processes count as fresh: %v", acc.fresh)
+	}
+	// a full scan, by contrast, reports only what it measured
+	full := newAcc(prev)
+	full.apply(scanEvent{All: map[int]Proc{1: {PID: 1, Name: "a"}, 2: {PID: 2, Name: "b"}}})
+	full.apply(scanEvent{Measured: []Proc{{PID: 1, Name: "a", Swapped: 300}}})
+	if f := full.final(); len(f) != 1 || f[0].PID != 1 {
+		t.Errorf("a full scan lists what it measured: %+v", f)
+	}
+}
+
+func TestPickWindowRotatesAndWatchesNewcomers(t *testing.T) {
+	var procs []Proc
+	all := map[int]Proc{}
+	for i := 1; i <= 60; i++ { // 60 holders, pid 1 the biggest
+		p := Proc{PID: i, Name: "p", Swapped: int64(1000 - i), RSS: 10}
+		procs = append(procs, p)
+		all[i] = p
+	}
+	all[99] = Proc{PID: 99, Name: "hungry", RSS: 5 << 30} // running, never seen as a holder
+	s := Snapshot{Procs: procs, All: all}
+	seen := map[int]bool{}
+	for tick := 0; tick < 40; tick++ {
+		w := pickWindow(s, 0, tick)
+		if len(w) > 5 {
+			t.Fatalf("a small refresh must stay small, got %d pids", len(w))
+		}
+		if !w[99] {
+			t.Fatalf("the biggest non-holder is checked every round (tick %d): %v", tick, w)
+		}
+		for pid := range w {
+			seen[pid] = true
+		}
+	}
+	for pid := 1; pid <= 25; pid++ {
+		if !seen[pid] {
+			t.Errorf("top holder %d never refreshed", pid)
+		}
+	}
+	if !seen[60] || !seen[40] {
+		t.Error("the small holders should come round too")
+	}
+	if w := pickWindow(s, 33, 0); !w[33] {
+		t.Error("the process under the cursor is always refreshed")
 	}
 }

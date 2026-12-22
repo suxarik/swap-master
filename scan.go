@@ -69,12 +69,10 @@ type scanEvent struct {
 
 // scanOpts tunes one scan.
 type scanOpts struct {
-	// Light asks for a cheap refresh: re-measure only the processes in Known plus the
-	// biggest ones, at low priority. Platforms where a full scan is cheap ignore it.
-	// (On macOS nearly every process shows some compressed memory, so "all holders" would be
-	// no saving: Known is only the biggest of them.)
+	// Light asks for a small refresh: re-measure only the PIDs in Only, at low priority,
+	// and keep everything else as it was. Platforms where a full scan is cheap ignore it.
 	Light bool
-	Known map[int]bool // PIDs that held swap in the previous scan
+	Only  map[int]bool
 }
 
 // collect is the platform's collector; tests replace it. It calls emit for the
@@ -103,11 +101,12 @@ type scanAcc struct {
 	total, done, skipped int
 	swap                 SwapUsage
 	files                []SwapFile
-	light                bool // a refresh, not a full scan
+	light                bool         // a small refresh: unmeasured holders keep their old values
+	fresh                map[int]bool // PIDs measured in this scan
 }
 
 func newAcc(prev []Proc) *scanAcc {
-	a := &scanAcc{prev: map[int]Proc{}, all: map[int]Proc{}}
+	a := &scanAcc{prev: map[int]Proc{}, all: map[int]Proc{}, fresh: map[int]bool{}}
 	for _, p := range prev {
 		a.prev[p.PID] = p
 	}
@@ -134,6 +133,7 @@ func (a *scanAcc) apply(ev scanEvent) {
 	for _, p := range ev.Measured {
 		p.Pending = false
 		a.all[p.PID] = p
+		a.fresh[p.PID] = true
 	}
 	if ev.Total > 0 {
 		a.total = ev.Total
@@ -161,11 +161,14 @@ func (a *scanAcc) live() []Proc {
 	return out
 }
 
-// final lists the measured processes that actually hold swap, biggest first.
+// final lists the processes that actually hold swap, biggest first. After a full scan
+// that is the measured ones. After a small refresh it is also every holder that was not
+// re-measured (still running, old value), so the list does not shrink to the few that were.
 func (a *scanAcc) final() []Proc {
 	var out []Proc
 	for _, p := range a.all {
-		if !p.Pending && p.Swapped > 0 {
+		if p.Swapped > 0 && (!p.Pending || a.light) {
+			p.Pending = false
 			out = append(out, p)
 		}
 	}

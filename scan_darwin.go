@@ -64,11 +64,10 @@ func collectProcs(root bool, o scanOpts, emit func(scanEvent)) error {
 	})
 	hurry := 120 // the first `hurry` processes run at normal priority
 	if o.Light {
-		// a refresh: the known holders and the biggest processes, all at low priority
-		const topN = 10
+		// a small refresh: just the processes asked for, at low priority
 		var keep []Proc
-		for i, p := range cand {
-			if i < topN || o.Known[p.PID] {
+		for _, p := range cand {
+			if o.Only[p.PID] {
 				keep = append(keep, p)
 			}
 		}
