@@ -11,7 +11,7 @@ import (
 )
 
 // version is set at release time.
-const version = "0.5.0"
+const version = "0.6.0"
 
 func main() {
 	once := flag.Bool("once", false, "print a report and exit (no TUI)")
@@ -41,7 +41,7 @@ func main() {
 		return
 	}
 
-	if _, err := tea.NewProgram(newModel(), tea.WithAltScreen()).Run(); err != nil {
+	if _, err := tea.NewProgram(newModel(), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
