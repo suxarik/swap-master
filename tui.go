@@ -291,14 +291,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		ev := msg.ev
 		key := m.cursorKey()
+		fz, fs := m.flameMark()
 		m.acc.apply(ev)
 		m.scanDone, m.scanTotal = m.acc.done, m.acc.total
 		if ev.Err != nil {
 			m.status, m.statusBad = ev.Err.Error(), true
 		}
 		if !ev.Final {
-			m.snap = m.acc.snapshot(false) // draw what we know right now
+			m.snap = m.acc.snapshotOver(m.snap, false) // draw what we know right now
 			m.followCursor(key)
+			m.flameRestore(fz, fs)
 			m.clamp()
 			return m, waitScan(msg.ch)
 		}
@@ -307,7 +309,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastFull = time.Now()
 		}
 		took := time.Since(m.scanStart)
-		m.snap = m.acc.snapshot(true)
+		m.snap = m.acc.snapshotOver(m.snap, true)
 		for _, p := range m.snap.Procs {
 			if m.acc.fresh[p.PID] { // old values of processes not re-measured would flatten the history
 				m.recordPID(p.PID, p.Name, PSample{At: m.snap.At, Swapped: p.Swapped, Footprint: p.Footprint, RSS: p.RSS})
@@ -325,6 +327,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.acc = nil
 		debug.FreeOSMemory() // a scan allocates a lot of short-lived data; give it back
 		m.followCursor(key)
+		m.flameRestore(fz, fs)
 		m.clamp()
 		return m, m.scheduleRescan(rescanPause(took))
 	case doneMsg:

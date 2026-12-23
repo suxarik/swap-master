@@ -103,6 +103,8 @@ type scanAcc struct {
 	files                []SwapFile
 	light                bool         // a small refresh: unmeasured holders keep their old values
 	fresh                map[int]bool // PIDs measured in this scan
+	listed               bool         // the process table has arrived
+	haveSwap             bool         // the swap totals have arrived
 }
 
 func newAcc(prev []Proc) *scanAcc {
@@ -115,12 +117,13 @@ func newAcc(prev []Proc) *scanAcc {
 
 func (a *scanAcc) apply(ev scanEvent) {
 	if ev.Swap != nil {
-		a.swap = *ev.Swap
+		a.swap, a.haveSwap = *ev.Swap, true
 	}
 	if ev.Files != nil {
 		a.files = ev.Files
 	}
 	if ev.All != nil {
+		a.listed = true
 		a.all = make(map[int]Proc, len(ev.All))
 		for pid, p := range ev.All {
 			if old, ok := a.prev[pid]; ok && old.Name == p.Name {
@@ -195,6 +198,22 @@ func (a *scanAcc) snapshot(finished bool) Snapshot {
 		s.Procs = a.live()
 	}
 	return s
+}
+
+// snapshotOver is snapshot, except that until the process table has arrived it keeps
+// the list that is on screen (only newer swap totals go in). Without that, the first
+// event of a scan, which has no processes yet, would blank the list and reset the cursor.
+func (a *scanAcc) snapshotOver(old Snapshot, finished bool) Snapshot {
+	if a.listed {
+		return a.snapshot(finished)
+	}
+	if a.haveSwap {
+		old.Swap = a.swap
+	}
+	if a.files != nil {
+		old.Files = a.files
+	}
+	return old
 }
 
 // scan runs a whole scan and waits for it (used by --once and tests).
