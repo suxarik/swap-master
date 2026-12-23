@@ -125,6 +125,66 @@ func samePath(a, b []int) bool {
 	return true
 }
 
+// labels names the blocks along path, so a position can be found again after the
+// blocks are re-sorted by a refresh.
+func (n *fnode) labels(path []int) []string {
+	var out []string
+	cur := n
+	for _, i := range path {
+		if cur == nil || i < 0 || i >= len(cur.kids) {
+			break
+		}
+		cur = cur.kids[i]
+		out = append(out, cur.label)
+	}
+	return out
+}
+
+// resolve is the inverse of labels. A block that is gone ends the path there.
+func (n *fnode) resolve(labels []string) []int {
+	var path []int
+	cur := n
+	for _, l := range labels {
+		found := false
+		for i, k := range cur.kids {
+			if k.label == l {
+				path, cur, found = append(path, i), k, true
+				break
+			}
+		}
+		if !found {
+			break
+		}
+	}
+	return path
+}
+
+// flameMark remembers the zoom and the selection by name; flameRestore puts them back
+// on the same blocks after the snapshot changed.
+func (m model) flameMark() (zoom, sel []string) {
+	if m.mode != modeFlame {
+		return nil, nil
+	}
+	root := buildFlame(m.snap, m.filter)
+	zoom = root.labels(m.flZoom)
+	if view := root.at(m.flZoom); view != nil {
+		sel = view.labels(m.flSel)
+	}
+	return zoom, sel
+}
+
+func (m *model) flameRestore(zoom, sel []string) {
+	if m.mode != modeFlame || (len(zoom) == 0 && len(sel) == 0) {
+		return
+	}
+	root := buildFlame(m.snap, m.filter)
+	m.flZoom = root.resolve(zoom)
+	m.flSel = nil
+	if view := root.at(m.flZoom); view != nil {
+		m.flSel = view.resolve(sel)
+	}
+}
+
 // flameRoot returns the zoomed root and the path to the selection, repairing
 // stale paths after a rescan.
 func (m *model) flameRoot() (*fnode, *fnode) {
