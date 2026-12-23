@@ -6,6 +6,18 @@ All notable changes to swap-master are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-23
+
+### Fixed
+- A refresh no longer flashes the whole list or throws the cursor back to the top. The first event of every scan
+  has the swap totals but no processes yet, and it used to rebuild the list from nothing: the rows disappeared for
+  a frame, the cursor was clamped to row 0 and the list reappeared. The list now stays on screen until the new
+  process table has arrived, and a scan that fails keeps the old list.
+- In the flame view the selection and the zoom follow their blocks by name, so a refresh that re-sorts the
+  blocks no longer moves them.
+- Terminal output during a background refresh drops from about 1.7 KB/s to about 0.3 KB/s (measured with
+  `--rescan 3s`, on top of the dashboard's 1 KB/s).
+
 ## [0.10.2] - 2026-12-22
 
 ### Fixed
@@ -129,7 +141,8 @@ All notable changes to swap-master are listed here. The format follows
 - A chip-style hint bar.
 - `--once` for a plain report.
 
-[Unreleased]: https://github.com/suxarik/swap-master/compare/v0.10.2...develop
+[Unreleased]: https://github.com/suxarik/swap-master/compare/v0.10.3...develop
+[0.10.3]: https://github.com/suxarik/swap-master/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/suxarik/swap-master/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/suxarik/swap-master/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/suxarik/swap-master/compare/v0.9.0...v0.10.0

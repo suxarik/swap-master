@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -283,5 +284,83 @@ func TestPickWindowRotatesAndWatchesNewcomers(t *testing.T) {
 	}
 	if w := pickWindow(s, 33, 0); !w[33] {
 		t.Error("the process under the cursor is always refreshed")
+	}
+}
+
+// The first event of every scan carries only the swap totals, before the process table
+// exists. It must not blank the list: that flashed the whole screen on each refresh and
+// threw the cursor back to the top.
+func TestRefreshDoesNotBlankTheListOrMoveTheCursor(t *testing.T) {
+	old := collect
+	gate := make(chan struct{})
+	var chans []<-chan scanEvent
+	defer func() { // let every scan finish before the collector is put back
+		close(gate)
+		for _, ch := range chans {
+			for range ch {
+			}
+		}
+		collect = old
+	}()
+	collect = func(root bool, _ scanOpts, emit func(scanEvent)) error {
+		<-gate // the process table has not arrived yet
+		return nil
+	}
+	m := newModel()
+	m.w, m.h, m.mode, m.loading, m.measured = 150, 40, modeFlat, false, true
+	for i := 1; i <= 8; i++ {
+		m.snap.Procs = append(m.snap.Procs, Proc{PID: i, Name: "p", Swapped: int64(1000 - i)})
+		m.snap.All = map[int]Proc{}
+	}
+	m.cursor = 5
+	for _, light := range []bool{true, false} {
+		next := m.beginScan(light)
+		chans = append(chans, m.scanCh)
+		nm, _ := m.Update(next()) // the swap-totals event
+		m = nm.(model)
+		if len(m.snap.Procs) != 8 || m.cursor != 5 {
+			t.Fatalf("light=%v: list %d rows, cursor %d; want 8 rows, cursor 5", light, len(m.snap.Procs), m.cursor)
+		}
+		m.scanning = false
+	}
+}
+
+// If the scan cannot list processes at all, the old list stays.
+func TestFailedScanKeepsTheOldList(t *testing.T) {
+	old := collect
+	defer func() { collect = old }()
+	collect = func(root bool, _ scanOpts, emit func(scanEvent)) error { return fmt.Errorf("ps: boom") }
+	m := newModel()
+	m.w, m.h, m.mode, m.loading, m.measured = 150, 40, modeFlat, false, true
+	m.snap.Procs = []Proc{{PID: 1, Name: "p", Swapped: 5}, {PID: 2, Name: "q", Swapped: 4}}
+	m.cursor = 1
+	next := m.beginScan(false)
+	for i := 0; next != nil && i < 10 && m.scanning; i++ {
+		nm, c := m.Update(next())
+		m, next = nm.(model), c
+	}
+	if len(m.snap.Procs) != 2 || m.cursor != 1 {
+		t.Errorf("a failed scan must not wipe the list: %d rows, cursor %d", len(m.snap.Procs), m.cursor)
+	}
+}
+
+func TestFlameSelectionFollowsItsBlockWhenSizesChange(t *testing.T) {
+	m := newModel()
+	m.w, m.h, m.mode, m.loading = 150, 40, modeFlame, false
+	m.snap.Procs = []Proc{
+		{PID: 1, App: "Alpha", Name: "a", Swapped: 900}, {PID: 2, App: "Beta", Name: "b", Swapped: 500}, {PID: 3, App: "Gamma", Name: "c", Swapped: 100}}
+	m.flSel = []int{2} // Gamma
+	z, s := m.flameMark()
+	m.snap.Procs = []Proc{
+		{PID: 1, App: "Alpha", Name: "a", Swapped: 900}, {PID: 2, App: "Beta", Name: "b", Swapped: 500}, {PID: 3, App: "Gamma", Name: "c", Swapped: 950}}
+	m.flameRestore(z, s)
+	if len(m.flSel) != 1 || m.flSel[0] != 0 {
+		t.Errorf("the selection should follow Gamma to its new place, got %v", m.flSel)
+	}
+	// the selected app is gone: the selection falls back instead of pointing at a stranger
+	m.snap.Procs = m.snap.Procs[:2]
+	m.flameRestore(z, s)
+	if len(m.flSel) != 0 {
+		t.Errorf("a vanished block should clear the selection, got %v", m.flSel)
 	}
 }
