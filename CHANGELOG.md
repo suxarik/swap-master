@@ -6,6 +6,11 @@ All notable changes to swap-master are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- CI: the macOS test job may fail without failing the run, with a 10 minute cap. GitHub's macOS arm64 runners are
+  often not available ("The job was not acquired by Runner"), which failed the job after a 15 minute wait and turned
+  every push red. The Linux tests (amd64 and arm64), gofmt, vet and the all-targets build stay required.
+
 ## [0.10.4] - 2026-12-25
 
 ### Fixed
