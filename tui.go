@@ -907,20 +907,11 @@ func (m model) View() string {
 		} else if m.mode == modeTree && r.HasKids && !r.Open {
 			label = fmt.Sprintf("%s (+%d)", label, r.Count-1)
 		}
-		pid, usr, own, tot, fp, path := "", "", "", "", "", ""
+		pid, usr, path := "", "", ""
 		if r.Proc != nil {
-			pid, usr, fp, path = fmt.Sprint(r.Proc.PID), trunc(r.Proc.User, 10), human(r.Proc.Footprint), r.Proc.Path
-			own = human(r.Own)
-			if r.Proc.Pending && r.Proc.Swapped == 0 {
-				own = "…" // not measured yet in this scan
-			}
-			if r.Ghost {
-				own = "-"
-			}
+			pid, usr, path = fmt.Sprint(r.Proc.PID), trunc(r.Proc.User, 10), r.Proc.Path
 		}
-		if m.mode != modeFlat && (r.HasKids || r.Proc == nil) {
-			tot = human(r.Agg)
-		}
+		own, tot, fp := m.cells(r)
 		line := fmt.Sprintf("%s%7s %-10s %10s %10s %10s  %-30s %s", mark, pid, usr, own, tot, fp, trunc(label, 30), trunc(path, pathW))
 		line = trunc(line, m.w)
 		switch {
@@ -1141,6 +1132,41 @@ func (m model) headerView() string {
 		out = append(out, sWarn.Render(trunc(rootNotice(s), m.w)))
 	}
 	return strings.Join(out, "\n") + "\n"
+}
+
+// cells returns the SWAPPED, TOTAL and FOOTPRINT texts of a row. A collapsed tree row
+// stands for its whole subtree, so its SWAPPED and FOOTPRINT add up everything hidden
+// under it instead of showing the parent alone; an expanded row shows its own values.
+func (m model) cells(r Row) (own, tot, fp string) {
+	if m.mode != modeFlat && (r.HasKids || r.Proc == nil) {
+		tot = human(r.Agg)
+	}
+	if r.Proc == nil { // an app group header
+		var f int64
+		for _, p := range r.Members {
+			f += p.Footprint
+		}
+		return "", tot, human(f)
+	}
+	own, fp = human(r.Own), human(r.Proc.Footprint)
+	switch {
+	case m.mode == modeTree && r.HasKids && !r.Open:
+		var f int64
+		unknown := false
+		for _, p := range r.Subtree {
+			f += p.Footprint
+			unknown = unknown || (p.Pending && p.Swapped == 0)
+		}
+		own, fp = human(r.Agg), human(f)
+		if r.Agg == 0 && unknown {
+			own = "…"
+		}
+	case r.Proc.Pending && r.Proc.Swapped == 0:
+		own = "…" // not measured yet in this scan
+	case r.Ghost:
+		own = "-"
+	}
+	return own, tot, fp
 }
 
 // rowHit reports whether the row itself matches the active search.

@@ -6,6 +6,12 @@ All notable changes to swap-master are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.10.4] - 2026-12-25
+
+### Fixed
+- A collapsed row in the tree now adds up everything under it. Before, only TOTAL did: SWAPPED and FOOTPRINT showed
+  the parent alone, which understated what the folded group holds. App group headers show the group's footprint too.
+
 ## [0.10.3] - 2026-12-23
 
 ### Fixed
@@ -141,7 +147,8 @@ All notable changes to swap-master are listed here. The format follows
 - A chip-style hint bar.
 - `--once` for a plain report.
 
-[Unreleased]: https://github.com/suxarik/swap-master/compare/v0.10.3...develop
+[Unreleased]: https://github.com/suxarik/swap-master/compare/v0.10.4...develop
+[0.10.4]: https://github.com/suxarik/swap-master/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/suxarik/swap-master/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/suxarik/swap-master/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/suxarik/swap-master/compare/v0.10.0...v0.10.1

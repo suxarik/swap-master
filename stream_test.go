@@ -364,3 +364,47 @@ func TestFlameSelectionFollowsItsBlockWhenSizesChange(t *testing.T) {
 		t.Errorf("a vanished block should clear the selection, got %v", m.flSel)
 	}
 }
+
+// A collapsed parent stands for everything under it: its SWAPPED and FOOTPRINT must add
+// up the hidden children, not show the parent alone.
+func TestCollapsedParentAccumulatesItsSubtree(t *testing.T) {
+	m := newModel()
+	m.w, m.h, m.loading, m.measured, m.mode = 150, 30, false, true, modeTree
+	m.snap = Snapshot{All: map[int]Proc{}}
+	for _, p := range []Proc{
+		{PID: 100, PPID: 1, Name: "Browser", User: "me", Swapped: 100 << 20, Footprint: 300 << 20},
+		{PID: 101, PPID: 100, Name: "Renderer", User: "me", Swapped: 800 << 20, Footprint: 900 << 20},
+		{PID: 102, PPID: 101, Name: "Worker", User: "me", Swapped: 300 << 20, Footprint: 400 << 20}} {
+		m.snap.Procs = append(m.snap.Procs, p)
+		m.snap.All[p.PID] = p
+	}
+	row := func(pid int) Row {
+		for _, r := range m.rows() {
+			if r.Proc != nil && r.Proc.PID == pid {
+				return r
+			}
+		}
+		t.Fatalf("pid %d not listed", pid)
+		return Row{}
+	}
+	own, tot, fp := m.cells(row(100)) // expanded: its own values
+	if own != "100.0 MiB" || tot != "1.2 GiB" || fp != "300.0 MiB" {
+		t.Errorf("expanded parent: %s %s %s", own, tot, fp)
+	}
+	m.closed["p100"] = true
+	own, tot, fp = m.cells(row(100)) // collapsed: the whole subtree
+	if own != "1.2 GiB" || tot != "1.2 GiB" || fp != "1.6 GiB" {
+		t.Errorf("collapsed parent should add up its subtree: swapped=%s total=%s footprint=%s", own, tot, fp)
+	}
+	delete(m.closed, "p100")
+	m.closed["p101"] = true // a collapsed middle node adds only what is under it
+	if own, _, fp = m.cells(row(101)); own != "1.1 GiB" || fp != "1.3 GiB" {
+		t.Errorf("collapsed middle node: swapped=%s footprint=%s", own, fp)
+	}
+	if own, _, _ = m.cells(row(100)); own != "100.0 MiB" {
+		t.Errorf("an expanded parent above a collapsed child keeps its own value: %s", own)
+	}
+	if v := plain(m.View()); !strings.Contains(v, "Renderer (+1)") {
+		t.Errorf("the collapsed marker should stay:\n%s", v)
+	}
+}
