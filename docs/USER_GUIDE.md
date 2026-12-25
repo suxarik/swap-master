@@ -145,6 +145,10 @@ A plain sorted list. `s` cycles the sort: swapped, footprint, resident, pid, nam
 | FOOTPRINT | Physical footprint (macOS) or proportional set size (Linux) |
 | NAME / PATH | The process and its executable on disk |
 
+A **collapsed** tree row stands for everything hidden under it, so its SWAPPED and FOOTPRINT add up the whole
+subtree (the label shows how many processes, like `Browser (+12)`). Expand it with `→` and the row goes back to
+its own values, with the children listed below.
+
 Rows are colored by risk: **red** processes are critical to the system, **orange** are important (system
 services, root-owned, or the terminal running swap-master), the rest are plain.
 
