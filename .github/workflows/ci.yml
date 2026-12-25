@@ -33,6 +33,13 @@ jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # GitHub's macOS arm64 runners are often unavailable ("The job was not acquired by Runner"),
+    # which fails the job after a 15 minute wait and turned the whole run red. A missing macOS
+    # runner must not block a push, so that leg may fail without failing the run; its result is
+    # still shown on the run page. The timeout only caps a hung test (it does not shorten the
+    # wait for a runner). The Linux legs and the darwin vet/build in the `cross` job stay required.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
